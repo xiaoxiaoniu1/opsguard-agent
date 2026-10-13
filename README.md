@@ -78,7 +78,7 @@
 
 ## 当前编码范围
 
-下一轮从“Agent 引擎深度解析”开始，先写最小执行封装。范围见 [spec.md](spec.md)，用户已确认；技术设计见 [plan.md](plan.md)，当前等待审阅。任务和验收文件会在方案确认后依次补齐。
+下一轮从“Agent 引擎深度解析”开始，先写最小执行封装。[spec.md](spec.md) 和 [plan.md](plan.md) 已获用户确认。[task.md](task.md) 与 [checklist.md](checklist.md) 已准备，等待审阅；确认后再创建本轮运行代码。
 
 ## GitHub 同步方式
 

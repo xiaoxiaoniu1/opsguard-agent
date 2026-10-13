@@ -1,6 +1,6 @@
 # AIOps 第一轮核心编码方案
 
-版本：2026-10-13。状态：用户已确认需求和本技术方案，允许进入任务与验收设计；尚未执行本轮安装或业务代码测试。
+版本：2026-10-13。状态：四份文件已确认；服务器项目环境和 SDK 导入已验证，业务函数和行为测试尚未编写。
 
 ## Architecture overview
 
@@ -121,7 +121,7 @@ aiops-agent-learning/
     └── 01-执行底座学习记录.md    解释与实际验证证据
 ```
 
-虚拟环境使用项目内的 .venv，不修改服务器共享 Python 环境。所有运行文件在后续 task.md 与 checklist.md 确认后再创建。
+虚拟环境使用项目内的 .venv，不修改服务器共享 Python 环境。task.md 与 checklist.md 已获确认；按用户要求逐个小步骤创建本轮文件。
 
 ## Technical decisions
 
@@ -143,7 +143,7 @@ aiops-agent-learning/
 - 原文：Agent 引擎深度解析及参考实现 agent/core/sdk_runner.py，参考提交 9e84c80bee0450570966ffc6a406d2eef9042dc6。
 - [官方 Python SDK 文档](https://code.claude.com/docs/en/agent-sdk/python)：query 返回异步消息流、options 和结果类型。
 - [官方 v0.2.105 类型定义](https://github.com/anthropics/claude-agent-sdk-python/blob/v0.2.105/src/claude_agent_sdk/types.py)：已读取 ResultMessage 的 subtype/is_error/usage/成本/结构化输出和限制配置。
-- 2026-10-13 查到官方最新 release 为 v0.2.165。本轮先保持原教程版本；这里只核对源码接口，尚未完成服务器安装与导入验证。
+- 2026-10-13 查询时官方最新 release 为 v0.2.165。本轮保持原教程版本；服务器已安装并成功导入 0.2.105，真实模型调用尚未验证。
 
 ## 方案自检
 

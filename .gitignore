@@ -1,0 +1,33 @@
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*
+.claude/settings.local.json
+
+# Python runtime and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Reference material, model files, and private runtime data
+reference/
+vendor/
+workspace/
+reports/
+logs/
+checkpoints/
+models/
+*.pt
+*.pth
+*.safetensors
+*.sqlite*
+*.db
+*.log
+.DS_Store

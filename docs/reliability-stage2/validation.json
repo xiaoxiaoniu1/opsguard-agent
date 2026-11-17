@@ -1,0 +1,22 @@
+{
+  "python_3_11": {
+    "version": "3.11.15",
+    "pytest": "131 passed, 18 subtests passed",
+    "seconds": 13.45
+  },
+  "python_3_14": {
+    "version": "3.14.5",
+    "pytest": "131 passed, 18 subtests passed",
+    "seconds": 16.79
+  },
+  "reference_files_unchanged": 33,
+  "original_sdk_tests_preserved": 12,
+  "eval_dry_run_scenarios": 13,
+  "real_local_git_and_pytest": true,
+  "model_transport": "simulated",
+  "live_model_service_verified": false,
+  "live_docker_verified": false,
+  "github_publication_verified": false,
+  "os_sandbox_implemented": false,
+  "scope": "task/context/file-tool boundaries and separate verification processes"
+}

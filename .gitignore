@@ -31,3 +31,6 @@ models/
 *.db
 *.log
 .DS_Store
+
+# Per-task execution artifacts
+runs/

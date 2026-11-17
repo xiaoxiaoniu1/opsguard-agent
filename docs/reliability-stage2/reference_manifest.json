@@ -1,0 +1,138 @@
+{
+  "source": "/Users/xx/Documents/Codex/2026-09-29/nie-k/work/projects-20261011/AIops-agent",
+  "personal_base": "4c926a3",
+  "files": [
+    {
+      "path": "agent/agents/__init__.py",
+      "sha256": "205c3c453a39485cf99304f8c222dee23a74d338858d7ab409c2590de3faaa51"
+    },
+    {
+      "path": "agent/agents/code_fix.py",
+      "sha256": "1df73f3b6ba387cdaa14c20483b024c6bd0ea52308baa800fbcdde33d8ae6812"
+    },
+    {
+      "path": "agent/agents/diagnose.py",
+      "sha256": "71b0aeca11f8f8bed982883f3ad0c0f29ba927d0e3dfd89f36dd31860235b645"
+    },
+    {
+      "path": "agent/agents/prompts.py",
+      "sha256": "4fa7a3da292e9a9dbe1d2a40efe4cf8489e0493d404a060a07018b4e57d144d6"
+    },
+    {
+      "path": "agent/config.py",
+      "sha256": "3c8cba615b958a6ce6f25a7a3d003d799a5ee51d49bbd02cf933db8881cddda3"
+    },
+    {
+      "path": "agent/core/hooks.py",
+      "sha256": "e1fc552387d141cfaafcfa9371cbef1d917d2211932d104f3043c851bbbfff06"
+    },
+    {
+      "path": "agent/core/remediation.py",
+      "sha256": "188a7bac15254445be18736deb54328bf43fe2a080ea3ae02505141564261d2d"
+    },
+    {
+      "path": "agent/core/schema.py",
+      "sha256": "0ad8e81cbfc68707c8efae4037bc5327bd25328c9a2811e8a5414e52c128f570"
+    },
+    {
+      "path": "agent/integrations/__init__.py",
+      "sha256": "fec544330e17759bdcea9334954c6b81a7564ed0e71c9cc0ff28ab0a36f4d1f2"
+    },
+    {
+      "path": "agent/integrations/feishu.py",
+      "sha256": "58640544d44f1a39e2eb759df0ca6e6a97e3d0daf75e61cd130701c841c25990"
+    },
+    {
+      "path": "agent/integrations/ingest.py",
+      "sha256": "74e60c391efd9c0de22d030d75a9fa91cc1048f0f7a0282c475d751ce69d6be1"
+    },
+    {
+      "path": "agent/integrations/memory.py",
+      "sha256": "f87b36dcfbf19169fa1f30e61e2aff348b09aa0c533e39cd3fff4113644b732b"
+    },
+    {
+      "path": "agent/integrations/rag_tool.py",
+      "sha256": "2b2263ebc74200d1cece4d4d68ae88556492422bce3a9939ab76dd4ef5c2cf30"
+    },
+    {
+      "path": "agent/run.py",
+      "sha256": "8b90005976c7dcbbaeb884dfa2b473ce438e1b35e1a17f950b5f3be6ec69a251"
+    },
+    {
+      "path": "eval/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "eval/aggregate.py",
+      "sha256": "29b588cc82408e2c5d94a0e47a85b2321df8faaf7be9a80f48b649aeccd04e24"
+    },
+    {
+      "path": "eval/expected.json",
+      "sha256": "b0ac19aa654eb24d4bab4bb3daa317f84406504e6a5a56b09f58fd93556dc13d"
+    },
+    {
+      "path": "eval/metrics.py",
+      "sha256": "7c2ed6749ee48eb658e61ae129cc2b7fc1b44e87f1dc11e58599dd15b0dbd7b6"
+    },
+    {
+      "path": "eval/multi_run.py",
+      "sha256": "e8141babde9aa3e44d5db577d7bf78eb148f7161d92e683bdeb815a5f4c7c2c5"
+    },
+    {
+      "path": "eval/run.py",
+      "sha256": "c98f32d1c2ccaaae82f1a510ae991e0f25b1665431a02cae4058d2c472f82420"
+    },
+    {
+      "path": "alerts/s1.json",
+      "sha256": "a2f46d550215527cab7c475cc6ba2f493fbfadb3287756e2e455f3d2210526d5"
+    },
+    {
+      "path": "alerts/s10_ranking.json",
+      "sha256": "8313670868436ae4bafaef55674bbf7df0f1625741b5945c2e85a82df7595456"
+    },
+    {
+      "path": "alerts/s11_dedupe.json",
+      "sha256": "4fe4242db831fa439188c234c82761c77cebb72e5232d8945d3ab29e64a391bd"
+    },
+    {
+      "path": "alerts/s12_race.json",
+      "sha256": "1b2fc1613b9730daee36b674128903e0e125deb92338f97bf888bfc9c4ec1ca0"
+    },
+    {
+      "path": "alerts/s2.json",
+      "sha256": "10e61b25a7188ff31d289f752354f1e208e431e9ad7aa6fef699156317f89c27"
+    },
+    {
+      "path": "alerts/s3.json",
+      "sha256": "2ef48e0561bb75a21a719f7e0186c94e8429320a30c2cde4b3764aec5e15abb0"
+    },
+    {
+      "path": "alerts/s4.json",
+      "sha256": "09b7d98997c7192f2635f3ea1a320ce28ccc91dbf8b977952ecc3ad9d50f7a0c"
+    },
+    {
+      "path": "alerts/s5_dup.json",
+      "sha256": "1daaa4fae7f299e579b70904c2696d238fc614b5d6bbd9b90b81470446be026d"
+    },
+    {
+      "path": "alerts/s6_info.json",
+      "sha256": "d88823ce41ec5f233258e2b5e3cc258c7a404399920024123b2247012e46c2e1"
+    },
+    {
+      "path": "alerts/s7_hybrid.json",
+      "sha256": "ca093ade9f57fbf7b36bee18fb6ae9e79cf736807a35e061a5686a30fe7e8f09"
+    },
+    {
+      "path": "alerts/s8_fix_fail.json",
+      "sha256": "12a6a52f6bcd73e529b1c6beeac123998fdeec94a6a61234222ec5b9b41347d3"
+    },
+    {
+      "path": "alerts/s9_adv.json",
+      "sha256": "a081dca00a69c608f3e564cb4f9ad20a7545279f83cc0804d35e95930b762cbe"
+    },
+    {
+      "path": "alerts/s_lowconf.json",
+      "sha256": "fbd337f02f61113e04b7a06424d1c2679c1bc682701751a05e11b8af3cff655c"
+    }
+  ]
+}

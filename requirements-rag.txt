@@ -1,0 +1,4 @@
+-r requirements.txt
+pymilvus>=2.4
+sentence-transformers>=2.2
+modelscope>=1.9

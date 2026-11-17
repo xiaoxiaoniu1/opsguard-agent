@@ -1,3 +1,43 @@
+# OpsGuard 第二阶段：任务隔离与可信验证
+
+2026-11-17：在个人 SDK 底座上接入参考项目的业务链路，完成任务上下文、共享预算、可追踪执行、受控工具、独立修复验证和统一评分器。改造范围与来源记录见 [阶段架构](docs/reliability-stage2/architecture.md) 和 [参考导入清单](docs/reliability-stage2/reference_manifest.json)。
+
+当前可运行的是离线回归和真实本地 Git/pytest 验证；真实模型、Docker/Kubernetes、Milvus 和 GitHub 发布需另行验收。模拟响应不会记作模型实测成绩。旧课程记录完整保留在下方，仅表示当时进度。
+
+## 快速开始
+
+需要 Python 3.11 或更新版本及 Git；本次已在 Python 3.11.15 和 3.14.5 验证。
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-lock.txt
+.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python -m agent.demo --output runs/offline-demo
+```
+
+也可以运行 `.venv/bin/python -m pytest -q`；`pytest.ini` 将默认收集限制在 `tests/`，避免把演示产物中的故障夹具当作项目回归测试。`requirements-lock.txt` 固定本次验证依赖，`requirements-dev.txt` 保留直接开发依赖范围。测试均使用模拟模型或本地夹具，不请求真实模型服务。离线演示会留下 report、trace、补丁和 pytest 证据；每次使用新目录，输出路径见终端摘要。演示中排序错误被修复，其他既有失败仍保留。
+
+## 配置真实任务与评测
+
+复制 `.env.example` 到本地 `.env`，按需设置模型端点与运行限制；凭据文件不加入 Git。CLI 入口：
+
+```bash
+.venv/bin/python -m agent.run --alert alerts/s10_ranking.json --evaluation \
+  --verification-policy /absolute/path/to/policy.json \
+  --observation-snapshot /absolute/path/to/observations.json
+.venv/bin/python -m eval.run --dry-run
+```
+
+上面的策略和快照路径需要替换为操作方准备的真实文件。`--evaluation` 关闭记忆读写、通知、线上处置和发布；未提供观测快照时返回“观测不可用”，没有可信修复策略时保持“未验证”。实际模型调用仍需已配置的模型服务。批量评测使用环境变量 `AIOPS_VERIFICATION_POLICY_PATH`、`AIOPS_EVAL_OBSERVATIONS_PATH`，详见 [评测说明](docs/reliability-stage2/evaluation.md)。
+
+诊断使用受控 `observe`/`remediate` 工具；修复模型只产出候选代码，验证器独立判定。发布必须显式使用 `--publish`，不能与 `--evaluation` 同时使用。原始 PR 场景标签没有放宽，发布关闭不算 PR 成功。
+
+应用层目录与权限检查尚不等于 OS 级沙箱。真实执行不可信代码时，需要额外的受限容器环境；本次没有宣称完成该部署边界。
+
+---
+
+## 历史课程与第一阶段记录（保留原文）
+
 # AIOps 学习与渐进实现
 
 按淮南的《AIOps-Agent-简历项目教学文档》顺序学习，在自己的私有仓库中逐节实现、验证和提交。

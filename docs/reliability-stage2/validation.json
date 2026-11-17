@@ -18,5 +18,13 @@
   "live_docker_verified": false,
   "github_publication_verified": false,
   "os_sandbox_implemented": false,
-  "scope": "task/context/file-tool boundaries and separate verification processes"
+  "scope": "task/context/file-tool boundaries and separate verification processes",
+  "personal_repository": "/Users/xx/Documents/Codex/2026-09-29/nie-k/work/aiops-bootstrap-20261013",
+  "implementation_commit": "44b7d2ac77a53373425956f71ea64796825de209",
+  "personal_pytest": "131 passed, 18 subtests passed",
+  "personal_unittest": "126 tests passed",
+  "demo_summary": "/Users/xx/Documents/Codex/2026-09-29/nie-k/work/aiops-bootstrap-20261013/runs/offline-demo/demo_20261117T090300_823e4aa1/summary.json",
+  "demo_report": "/Users/xx/Documents/Codex/2026-09-29/nie-k/work/aiops-bootstrap-20261013/runs/offline-demo/demo_20261117T090300_823e4aa1/execution/689a39c26f17479fbaaffc134517d2d1/report.json",
+  "demo_run_id": "689a39c26f17479fbaaffc134517d2d1",
+  "personal_source_sync_verified": true
 }

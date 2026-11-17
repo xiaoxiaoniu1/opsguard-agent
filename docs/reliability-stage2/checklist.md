@@ -9,4 +9,4 @@
 - [x] C5(AC5)：运行grader/aggregate测试，两入口一致且分母正确。
 - [x] C6(AC6)：运行评测隔离及离线端到端演示，报告/trace可复算。
 - [x] C7：python -m unittest discover -s tests -v 与 python -m compileall -q agent eval 通过。
-- [ ] C8：确认参考目录未修改、个人仓原历史保留、无凭据和运行产物加入补丁。
+- [x] C8：确认参考目录未修改、个人仓原历史保留、无凭据和运行产物加入补丁。

@@ -4,6 +4,13 @@
 
 当前可运行的是离线回归和真实本地 Git/pytest 验证；真实模型、Docker/Kubernetes、Milvus 和 GitHub 发布需另行验收。模拟响应不会记作模型实测成绩。旧课程记录完整保留在下方，仅表示当时进度。
 
+## 当前开发仓库
+
+- GitHub：[xiaoxiaoniu1/opsguard-agent](https://github.com/xiaoxiaoniu1/opsguard-agent)，私有独立仓库。
+- 默认开发分支：`main`。本地 `origin` 指向新仓库，提交后执行 `git push` 即同步到这里。
+- 旧学习仓库保留为 `learning-origin` 远端；原学习阶段 `main` 保留在 `archive/learning-main-20261118`，第二阶段快照保留在 `codex/reliability-stage2`。
+- 仓库包含 Agent、评测、测试、Skills、示例告警、依赖锁定文件和文档；凭据、虚拟环境、运行报告及模型文件由 `.gitignore` 排除。原始来源、署名和授权文件继续保留。
+
 ## 快速开始
 
 需要 Python 3.11 或更新版本及 Git；本次已在 Python 3.11.15 和 3.14.5 验证。

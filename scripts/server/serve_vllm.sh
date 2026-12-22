@@ -30,7 +30,7 @@ if [[ " ${options[*]} " != *" --dtype "* ]]; then
 fi
 jobs=$(squeue --noheader --states=RUNNING,CONFIGURING,COMPLETING --nodelist="${SLURMD_NODENAME:?}" --format='%j')
 if grep -iq wsdm <<< "$jobs"; then echo 'Node has a wsdm job, leaving allocation' >&2; exit 1; fi
-attempts=${OPSGUARD_HEALTH_ATTEMPTS:-180}
+attempts=${OPSGUARD_HEALTH_ATTEMPTS:-360}
 [[ $attempts =~ ^[1-9][0-9]*$ ]] || { echo 'Expected positive health attempts' >&2; exit 2; }
 unset VLLM_API_KEY
 if [[ -n ${OPSGUARD_VLLM_API_KEY:-} ]]; then export VLLM_API_KEY="$OPSGUARD_VLLM_API_KEY"; fi

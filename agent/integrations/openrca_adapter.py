@@ -517,5 +517,5 @@ class OpenRCAObservationBackend:
             text, start, end = self._parse_query(args, query)
         except (ValueError, OverflowError, RecursionError):
             return {"status": "denied", "reason": "invalid_or_out_of_window_query"}
-        target = "" if target == "*" else target
+        target = "" if target.strip() in {"*", "all", "any", "unknown", "<svc>", "<hop>", "<consumer>"} else target
         return await asyncio.to_thread(self._query, source, target, text, start, end)

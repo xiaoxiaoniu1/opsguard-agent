@@ -1,35 +1,33 @@
 ---
 name: dependency-error
-description: 依赖故障 / 5xx 错误率排查手册。当某服务错误率上升、调用下游报错（如 product-catalog GetProduct 报错）时使用。给出错误率、Jaeger 失败 trace 定位故障那一跳、服务依赖图、下游日志的起手式只读查询清单与判定规则。
+description: 服务 5xx 或下游调用失败时，通过 Jaeger 父子 Span、日志和变更证据区分本地回归与依赖异常。
 ---
 
-# 排查手册: 依赖故障 / 5xx 错误率
+# 依赖故障与 5xx
 
-适用：某服务错误率上升、调用下游报错（如 s1 product-catalog GetProduct 报错）。
+## ① 必查证据链
 
-## 起手式查询清单
+以告警发起方 `<svc>` 为入口，逐条调用 `mcp__ops__observe`。用失败 Span 所属服务替换 `<hop>`，仅查日志或变更记录中出现的 `<flag>`。
 
-告警的 `service` 字段已经是受影响服务，直接用它，不要再用全局查询去找"哪个服务错误率最高"。
+```jsonl
+{"source": "traces", "target": "<svc>", "query": ""}
+{"source": "metrics", "target": "<svc>", "query": "sum(rate(http_requests_total{service_name=\"<svc>\",status=~\"5..\"}[5m]))"}
+{"source": "logs", "target": "<hop>", "query": ""}
+{"source": "flags", "target": "<hop>", "query": "<flag>"}
+{"source": "deploys", "target": "<hop>", "query": ""}
+{"source": "status", "target": "<hop>", "query": ""}
+```
 
-1. **该服务的错误率**（Prometheus，可选，佐证量级）：
-   ```
-   curl -s --data-urlencode 'query=traces_span_metrics_calls_total{service_name="<svc>",status_code="STATUS_CODE_ERROR"}' 'http://localhost:9090/api/v1/query'
-   ```
-   `span_kind="SPAN_KIND_CLIENT"` 的记录里 `span_name` 就是报错的那次下游调用。若查询结果为空，说明该服务在 Prometheus 里没有指标，跳过这一步，直接看 Jaeger。
+沿父子 Span 核对 `error=true` 的服务、操作和日志，区分原始异常与上游转发。链路为空时，先查入口日志，再按其中的依赖名查下游日志。第二条查询给出每秒 5xx 请求数，计算错误占比还需要同期总请求速率。缺少开关名时跳过 flags，核对发布与实例状态。
 
-2. **Jaeger 查失败 trace**（依赖型根因的核心证据——定位错在调用链哪一跳）：
-   ```
-   curl -s "${JAEGER_URL:-http://localhost:16686}/jaeger/ui/api/services"
-   curl -sg "${JAEGER_URL:-http://localhost:16686}/jaeger/ui/api/traces?service=<svc>&tags={\"error\":\"true\"}&lookback=1h&limit=20"
-   ```
-   在返回的 spans 里找 `error=true` 的那一跳，看它的 `operationName` 和下游 `process.serviceName`——**那个下游就是真正的故障源**。
+## ② 正常态基线与故障特征
 
-3. **服务依赖图**：`curl -s "${JAEGER_URL:-http://localhost:16686}/jaeger/ui/api/dependencies?endTs=<ms>&lookback=3600000"` 确认上下游关系。
+| 正常态基线 | 故障特征 | 决策 |
+| --- | --- | --- |
+| 下游调用正常，故障开关关闭 | 下游服务端 Span 首先失败，其日志与开关启用时间吻合 | 开关变更引发故障时填 config，suspect_service 填下游，online_op 建议人工恢复配置 |
+| 入口逻辑稳定 | 入口新发版后本地处理抛出异常，子调用成功 | deploy_regression，code_fix，引用本地失败操作和版本 |
+| 失败率稳定，偶有慢请求 | 只有上游超时或单个慢 Span | 继续核对下游状态和同期错误，不能仅凭最大耗时定位 |
 
-4. **下游状态与日志**：（k8s）`kubectl get pod -l app=<downstream-svc>` + `kubectl logs -l app=<downstream-svc> --tail 200`；（docker）`docker ps -a --filter name=<downstream-svc>` + `docker logs <downstream-svc> --tail 200`。若下游容器/工作负载根本不存在，直接判定该依赖缺失/不可达，不需要再去代码仓库或 compose 配置里找它本该在哪里定义。
+## ③ 缺证据降级规则
 
-## 判定
-
-- 报错的那一跳指向某个下游服务，且该下游近期有 flag/配置变更 → **`online_op`**（关 flag / 回滚配置），`suspect_service` 填下游。
-- 若下游报错根因在其源码 → 可考虑 `code_fix`，但需高置信度证据（具体代码行）。
-- 链路定位不清 → 降低 confidence，倾向人工。
+链路和替代日志均为 unavailable、失败跳无法确认或证据冲突时，设 confidence < 0.6，列出待补的链路和日志并转人工。未定位时 suspect_service 填 unknown，不照抄告警 service。

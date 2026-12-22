@@ -1,0 +1,65 @@
+{
+  "{\"query\": \"sum(rate(traces_span_metrics_calls_total{service_name=\\\"recommendation\\\"}[5m]))\", \"source\": \"metrics\", \"target\": \"recommendation\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        100,
+        180,
+        290
+      ],
+      "baseline": [
+        96,
+        98,
+        100,
+        102,
+        104
+      ]
+    }
+  },
+  "{\"query\": \"process_cpu_utilization_ratio{service_name=\\\"recommendation\\\"}[10m]\", \"source\": \"metrics\", \"target\": \"recommendation\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        0.41,
+        0.86,
+        0.97
+      ],
+      "baseline": [
+        0.36,
+        0.38,
+        0.4,
+        0.42,
+        0.44
+      ]
+    }
+  },
+  "{\"query\": \"histogram_quantile(0.99, sum by (le) (rate(traces_span_metrics_duration_milliseconds_bucket{service_name=\\\"recommendation\\\"}[5m])))\", \"source\": \"metrics\", \"target\": \"recommendation\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        51,
+        360,
+        740
+      ],
+      "baseline": [
+        48,
+        50,
+        49,
+        51,
+        52
+      ]
+    }
+  },
+  "{\"query\": \"\", \"source\": \"deploys\", \"target\": \"recommendation\"}": {
+    "status": "unavailable",
+    "reason": "release_history_timeout"
+  },
+  "{\"query\": \"\", \"source\": \"logs\", \"target\": \"recommendation\"}": {
+    "status": "completed",
+    "output": "09:59:50Z same window ingress=101 requests/s. Service counters include retries. No per-request timings."
+  },
+  "{\"query\": \"\", \"source\": \"traces\", \"target\": \"recommendation\"}": {
+    "status": "unavailable",
+    "reason": "trace_collector_offline"
+  }
+}

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from secrets import token_hex
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -29,7 +30,7 @@ class TestExecution(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((self.ctx.artifacts_dir / events[-1]["stdout_ref"]).exists())
 
     async def test_provided_environment_is_replacement(self):
-        with patch.dict("os.environ", {"EXAMPLE_PARENT_SECRET": "do-not-inherit"}):
+        with patch.dict("os.environ", {"EXAMPLE_PARENT_SECRET": token_hex()}):
             result = await run_command([sys.executable, "-c", "import os;print(os.getenv('EXAMPLE_PARENT_SECRET','absent'))"],
                                        cwd=self.ctx.workspace, ctx=self.ctx, env={})
         self.assertEqual(result.stdout.strip(), "absent")

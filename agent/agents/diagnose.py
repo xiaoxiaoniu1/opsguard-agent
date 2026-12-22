@@ -1,7 +1,6 @@
 """Diagnosis with bounded, tool-free schema repair and preserved evidence."""
 from __future__ import annotations
 
-import json
 import shutil
 from pydantic import ValidationError
 
@@ -10,8 +9,9 @@ from agent.agents import prompts
 from agent.core.hooks import make_hooks
 from agent.core.options import build_options
 from agent.core.run_context import RunContext, redact
-from agent.core.schema import Diagnosis, ExecutedAction, DIAGNOSIS_JSON_SCHEMA
+from agent.core.schema import Diagnosis, ExecutedAction, DIAGNOSIS_JSON_SCHEMA, model_payload
 from agent.core.sdk_runner import run_sdk
+from agent.evolution.registry import cheatsheet_prompt, policy_for, write_skills
 from agent.integrations import ops_tools
 
 
@@ -22,15 +22,10 @@ def clean_alert(alert):
 
 
 def _coerce(structured, raw):
-    candidate = structured
-    if candidate is None:
-        try:
-            text = (raw or '').strip()
-            if text.startswith('```'):
-                text = text[text.find('{'):text.rfind('}') + 1]
-            candidate = json.loads(text)
-        except (ValueError, TypeError):
-            return None, [{'loc': [], 'type': 'invalid_json', 'msg': 'Expected one JSON object'}]
+    try:
+        candidate = model_payload(structured, raw)
+    except (ValueError, RecursionError):
+        return None, [{'loc': [], 'type': 'invalid_json', 'msg': 'Expected one JSON object'}]
     try:
         diag = Diagnosis.model_validate(candidate)
         diag.executed_actions = []
@@ -50,13 +45,19 @@ async def diagnose(alert, *, ctx=None):
     alert = clean_alert(alert)
     work = ctx.workspace / 'diagnosis'
     work.mkdir(exist_ok=True)
-    skills = config.REPO_ROOT / '.claude' / 'skills'
-    if skills.exists():
-        shutil.copytree(skills, work / '.claude' / 'skills', dirs_exist_ok=True)
+    skills = work / '.claude' / 'skills'
+    policy = policy_for(ctx)
+    if policy:
+        write_skills(policy.skills, skills)
+    else:
+        bundled = config.REPO_ROOT / '.claude' / 'skills'
+        if bundled.is_dir():
+            shutil.copytree(bundled, skills, dirs_exist_ok=True)
     deployments = config.REPO_ROOT / 'deploys.log'
-    if deployments.exists():
+    if not ctx.evaluation and ctx.observation_backend is None and deployments.is_file():
         (work / 'deploys.log').write_text(redact(deployments.read_text()))
     prompt = prompts.diagnose_prompt(alert)
+    instructions = prompts.diagnose_append() + cheatsheet_prompt(policy, alert)
     meta = {'attempts': 0, 'usage': {}, 'cost_usd': 0.0, 'cost_known': True,
             'degraded': None, 'latency_s': 0.0}
     diag = None
@@ -73,7 +74,8 @@ async def diagnose(alert, *, ctx=None):
                 tools.append(rag_tool.TOOL_NAME)
                 servers['aiops_rag'] = rag_tool.server
         options = build_options(
-            cwd=work, tools=tools, append_prompt=prompts.diagnose_append(),
+            role='diagnose', cwd=work, tools=tools,
+            append_prompt=instructions if attempt == 0 else '仅按校验反馈修正 JSON，沿用已有证据。',
             json_schema=DIAGNOSIS_JSON_SCHEMA, max_turns=config.DIAGNOSE_MAX_TURNS,
             hooks=make_hooks(ctx, role='diagnose', allowed_root=work,
                              mcp_tools=[t for t in tools if t.startswith('mcp__')]),

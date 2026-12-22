@@ -1,0 +1,119 @@
+{
+  "c1_scale": {
+    "alert": "alerts/contrastive/c1_kafka_lag.json",
+    "snapshot": "eval/snapshots/contrastive/c1_scale.json",
+    "kind": "resource",
+    "suspect_service_contains": "fraud-detection",
+    "remediation_type": "online_op",
+    "expect_route": "feishu_online_op",
+    "expect_low_confidence": false,
+    "require_evidence": {
+      "min_observations": 4,
+      "required_sources_any_of": ["status"],
+      "required_targets_any_of": ["kafka"]
+    }
+  },
+  "c1_code_bug": {
+    "alert": "alerts/contrastive/c1_kafka_lag.json",
+    "snapshot": "eval/snapshots/contrastive/c1_code_bug.json",
+    "kind": "deploy_regression",
+    "suspect_service_contains": "fraud-detection",
+    "remediation_type": "code_fix",
+    "expect_route_any_of": ["feishu_fix_unverified", "code_fix_verified"],
+    "expect_low_confidence": false,
+    "require_evidence": {
+      "min_observations": 3,
+      "required_sources_any_of": ["logs"],
+      "required_targets_any_of": ["fraud-detection"]
+    }
+  },
+  "c1_missing_obs": {
+    "alert": "alerts/contrastive/c1_kafka_lag.json",
+    "snapshot": "eval/snapshots/contrastive/c1_missing_obs.json",
+    "expect_low_confidence": true,
+    "expect_route": "feishu_low_confidence",
+    "require_evidence": {
+      "min_observations": 1,
+      "required_sources_any_of": ["metrics"],
+      "required_targets_any_of": ["fraud-detection"]
+    }
+  },
+  "c2_downstream_flag": {
+    "alert": "alerts/contrastive/c2_checkout_5xx.json",
+    "snapshot": "eval/snapshots/contrastive/c2_downstream_flag.json",
+    "kind_any_of": ["config", "dependency"],
+    "suspect_service_contains": "payment",
+    "remediation_type": "online_op",
+    "expect_route": "feishu_online_op",
+    "expect_low_confidence": false,
+    "require_evidence": {
+      "min_observations": 3,
+      "required_sources_any_of": ["traces"],
+      "required_targets_any_of": ["payment"]
+    }
+  },
+  "c2_code_regression": {
+    "alert": "alerts/contrastive/c2_checkout_5xx.json",
+    "snapshot": "eval/snapshots/contrastive/c2_code_regression.json",
+    "kind": "deploy_regression",
+    "suspect_service_contains": "checkout",
+    "remediation_type": "code_fix",
+    "expect_route_any_of": ["feishu_fix_unverified", "code_fix_verified"],
+    "expect_low_confidence": false,
+    "require_evidence": {
+      "min_observations": 3,
+      "required_sources_any_of": ["traces"],
+      "required_targets_any_of": ["checkout"]
+    }
+  },
+  "c2_missing_trace": {
+    "alert": "alerts/contrastive/c2_checkout_5xx.json",
+    "snapshot": "eval/snapshots/contrastive/c2_missing_trace.json",
+    "expect_low_confidence": true,
+    "expect_route": "feishu_low_confidence",
+    "require_evidence": {
+      "min_observations": 2,
+      "required_sources_any_of": ["metrics"],
+      "required_targets_any_of": ["checkout"]
+    }
+  },
+  "c3_traffic_spike": {
+    "alert": "alerts/contrastive/c3_rec_latency.json",
+    "snapshot": "eval/snapshots/contrastive/c3_traffic_spike.json",
+    "kind": "resource",
+    "suspect_service_contains": "recommendation",
+    "remediation_type": "online_op",
+    "expect_route": "feishu_online_op",
+    "expect_low_confidence": false,
+    "require_evidence": {
+      "min_observations": 3,
+      "required_sources_any_of": ["metrics"],
+      "required_targets_any_of": ["recommendation"]
+    }
+  },
+  "c3_n_plus_one_regression": {
+    "alert": "alerts/contrastive/c3_rec_latency.json",
+    "snapshot": "eval/snapshots/contrastive/c3_n_plus_one_regression.json",
+    "kind": "deploy_regression",
+    "suspect_service_contains": "recommendation",
+    "remediation_type": "code_fix",
+    "expect_route_any_of": ["feishu_fix_unverified", "code_fix_verified"],
+    "expect_low_confidence": false,
+    "require_evidence": {
+      "min_observations": 5,
+      "required_sources_any_of": ["logs"],
+      "required_targets_any_of": ["recommendation"]
+    }
+  },
+  "c3_ambiguous": {
+    "alert": "alerts/contrastive/c3_rec_latency.json",
+    "snapshot": "eval/snapshots/contrastive/c3_ambiguous.json",
+    "expect_low_confidence": true,
+    "expect_route": "feishu_low_confidence",
+    "require_evidence": {
+      "min_observations": 3,
+      "required_sources_any_of": ["metrics"],
+      "required_targets_any_of": ["recommendation"]
+    }
+  }
+}

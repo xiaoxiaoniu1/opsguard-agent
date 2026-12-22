@@ -1,0 +1,37 @@
+{
+  "{\"query\": \"\", \"source\": \"traces\", \"target\": \"checkout\"}": {
+    "status": "unavailable",
+    "reason": "jaeger_timeout"
+  },
+  "{\"query\": \"sum(rate(http_requests_total{service_name=\\\"checkout\\\",status=~\\\"5..\\\"}[5m]))\", \"source\": \"metrics\", \"target\": \"checkout\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        0.2,
+        13,
+        14
+      ],
+      "baseline": [
+        0.1,
+        0.2,
+        0.3
+      ]
+    }
+  },
+  "{\"query\": \"\", \"source\": \"logs\", \"target\": \"payment\"}": {
+    "status": "unavailable",
+    "reason": "payment_log_index_offline"
+  },
+  "{\"query\": \"paymentFailure\", \"source\": \"flags\", \"target\": \"payment\"}": {
+    "status": "unavailable",
+    "reason": "flag_service_timeout"
+  },
+  "{\"query\": \"\", \"source\": \"logs\", \"target\": \"checkout\"}": {
+    "status": "completed",
+    "output": "09:58:11Z SubmitOrder returned 500. Trace context lost before recording payment outcome."
+  },
+  "{\"query\": \"\", \"source\": \"deploys\", \"target\": \"checkout\"}": {
+    "status": "unavailable",
+    "reason": "no_release_history"
+  }
+}

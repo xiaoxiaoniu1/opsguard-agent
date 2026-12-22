@@ -53,19 +53,28 @@ FIX_MAX_TURNS = int(os.getenv("FIX_MAX_TURNS", "50"))
 FIX_TIMEOUT_S = int(os.getenv("FIX_TIMEOUT_S", "900"))
 SCHEMA_RETRY_MAX = int(os.getenv("SCHEMA_RETRY_MAX", "2"))  # 结构化输出校验失败的最大重试次数
 
+# ACI 为总开关，副本自检与按需分析可单独关闭。
+FIX_ENABLE_ACI = os.getenv("AIOPS_FIX_ENABLE_ACI", "1") == "1"
+FIX_ENABLE_SANDBOX_CHECK = os.getenv("AIOPS_FIX_ENABLE_SANDBOX_CHECK", "1") == "1"
+FIX_ENABLE_ANALYZER = os.getenv("AIOPS_FIX_ENABLE_ANALYZER", "1") == "1"
+
 # --- 模型 / LLM 后端 endpoint ---
 MODEL = os.getenv("AIOPS_MODEL", "opus")
 
-# 这几个变量故意不用官方的 ANTHROPIC_BASE_URL / ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN
-# 做 os.getenv 的 key：本机 shell（~/.zshrc）和公司内网工具（codewiz-cc 包装器）早就把这些
-# 官方变量名 export 成了真实的公司 LLM 代理地址 + 真实 token，只要它们已经 export 到进程环境，
-# os.getenv("ANTHROPIC_BASE_URL", 本地默认值) 就只会读到那个「环境污染」值，永远走不到默认值分支
-# （os.getenv 的 default 只在变量完全不存在时生效）。用不冲突的 AIOPS_LLM_* 名字，
-# 默认值直接指向本地/远程 vLLM；agent/core/sdk_runner.py 会把它们显式塞进
-# ClaudeAgentOptions.env，无条件覆盖 claude CLI 子进程看到的 ANTHROPIC_* 环境变量。
+# 仅使用 AIOPS_* 配置。options.py 会显式覆盖 SDK 子进程继承的 ANTHROPIC_*。
 LLM_BASE_URL = os.getenv("AIOPS_LLM_BASE_URL", "http://localhost:8000")
-LLM_API_KEY = os.getenv("AIOPS_LLM_API_KEY", "placeholder-key")
-LLM_AUTH_TOKEN = os.getenv("AIOPS_LLM_AUTH_TOKEN", "placeholder-token")
+LLM_API_KEY = os.getenv("AIOPS_LLM_API_KEY", "")
+LLM_AUTH_TOKEN = os.getenv("AIOPS_LLM_AUTH_TOKEN", "")
+
+# 空白的角色配置逐项继承全局值。
+DIAGNOSE_MODEL = os.getenv("AIOPS_DIAGNOSE_MODEL") or MODEL
+DIAGNOSE_LLM_BASE_URL = os.getenv("AIOPS_DIAGNOSE_LLM_BASE_URL") or LLM_BASE_URL
+DIAGNOSE_LLM_API_KEY = os.getenv("AIOPS_DIAGNOSE_LLM_API_KEY") or LLM_API_KEY
+DIAGNOSE_LLM_AUTH_TOKEN = os.getenv("AIOPS_DIAGNOSE_LLM_AUTH_TOKEN") or LLM_AUTH_TOKEN
+FIX_MODEL = os.getenv("AIOPS_FIX_MODEL") or MODEL
+FIX_LLM_BASE_URL = os.getenv("AIOPS_FIX_LLM_BASE_URL") or LLM_BASE_URL
+FIX_LLM_API_KEY = os.getenv("AIOPS_FIX_LLM_API_KEY") or LLM_API_KEY
+FIX_LLM_AUTH_TOKEN = os.getenv("AIOPS_FIX_LLM_AUTH_TOKEN") or LLM_AUTH_TOKEN
 
 # --- 可观测性地址（故障诊断处置 Agent 用 curl 只读查询）---
 PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://localhost:9090")
@@ -105,6 +114,8 @@ RAG_TOP_K = int(os.getenv("RAG_TOP_K", "5"))
 
 # Task-scoped reliability controls. External side effects are explicit opt-ins.
 RUNS_DIR = REPO_ROOT / "runs"
+# Optional verified version directory, or registry root (pin CURRENT once per task).
+EVOLUTION_SNAPSHOT = os.getenv("AIOPS_EVOLUTION_SNAPSHOT", "").strip()
 TASK_TIMEOUT_S = float(os.getenv("AIOPS_TASK_TIMEOUT_S", "1200"))
 TASK_MAX_TURNS = int(os.getenv("AIOPS_TASK_MAX_TURNS", "60"))
 TASK_MAX_BUDGET_USD = float(os.getenv("AIOPS_TASK_MAX_BUDGET_USD", "1.0"))

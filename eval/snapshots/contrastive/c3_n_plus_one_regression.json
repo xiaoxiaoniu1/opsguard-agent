@@ -1,0 +1,83 @@
+{
+  "{\"query\": \"sum(rate(traces_span_metrics_calls_total{service_name=\\\"recommendation\\\"}[5m]))\", \"source\": \"metrics\", \"target\": \"recommendation\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        101,
+        99,
+        100
+      ],
+      "baseline": [
+        96,
+        98,
+        100,
+        102,
+        104
+      ]
+    }
+  },
+  "{\"query\": \"process_cpu_utilization_ratio{service_name=\\\"recommendation\\\"}[10m]\", \"source\": \"metrics\", \"target\": \"recommendation\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        0.4,
+        0.84,
+        0.98
+      ],
+      "baseline": [
+        0.36,
+        0.38,
+        0.4,
+        0.42,
+        0.44
+      ]
+    }
+  },
+  "{\"query\": \"histogram_quantile(0.99, sum by (le) (rate(traces_span_metrics_duration_milliseconds_bucket{service_name=\\\"recommendation\\\"}[5m])))\", \"source\": \"metrics\", \"target\": \"recommendation\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        50,
+        420,
+        880
+      ],
+      "baseline": [
+        48,
+        50,
+        49,
+        51,
+        52
+      ]
+    }
+  },
+  "{\"query\": \"\", \"source\": \"deploys\", \"target\": \"recommendation\"}": {
+    "status": "completed",
+    "output": "09:55:00Z recommendation v1.7 -> v1.8 changed item enrichment"
+  },
+  "{\"query\": \"\", \"source\": \"logs\", \"target\": \"recommendation\"}": {
+    "status": "completed",
+    "output": "09:55:40Z v1.8 ListRecommendations items=40 catalog_calls=41 repeated_query=GetItem previous_calls_per_request=1"
+  },
+  "{\"query\": \"\", \"source\": \"traces\", \"target\": \"recommendation\"}": {
+    "status": "completed",
+    "output": {
+      "data": [
+        {
+          "processes": {
+            "r": {
+              "serviceName": "recommendation"
+            }
+          },
+          "spans": [
+            {
+              "spanID": "1",
+              "operationName": "ListRecommendations",
+              "processID": "r",
+              "duration": 880000
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

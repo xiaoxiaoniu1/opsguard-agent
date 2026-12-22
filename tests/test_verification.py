@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from secrets import token_hex
 import tempfile
 import subprocess
 import unittest
@@ -90,7 +91,8 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_verifier_duplicate_output_artifacts_are_redacted(self):
         source = self.policy.repo / "app.py"
-        source.write_text(APP.replace("return [1, 2]", "print('api_key=fixture-secret-123'); return [1, 2]"))
+        marker = token_hex()
+        source.write_text(APP.replace("return [1, 2]", f"print('api_key={marker}'); return [1, 2]"))
         subprocess.run(["git", "add", "app.py"], cwd=self.policy.repo, check=True, capture_output=True)
         subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost",
                         "commit", "-qm", "print test secret"], cwd=self.policy.repo, check=True, capture_output=True)
@@ -99,7 +101,7 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
         await self.prepare()
         text = (self.ctx.artifacts_dir / "oracle/baseline.stdout.txt").read_text()
         self.assertIn("REDACTED", text)
-        self.assertNotIn("fixture-secret-123", text)
+        self.assertNotIn(marker, text)
 
     async def test_output_limit_rejects_even_zero_exit_with_valid_report(self):
         async def truncated_command(argv, *, env, **kwargs):

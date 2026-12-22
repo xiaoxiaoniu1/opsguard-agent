@@ -1,0 +1,12 @@
+{
+  "alertname": "HighRequestLatency",
+  "service": "recommendation",
+  "labels": {
+    "service": "recommendation",
+    "severity": "warning"
+  },
+  "annotations": {
+    "summary": "推荐接口入口端到端延迟升高。"
+  },
+  "startsAt": "2026-06-20T10:00:00Z"
+}

@@ -1,0 +1,87 @@
+{
+  "{\"query\": \"\", \"source\": \"traces\", \"target\": \"checkout\"}": {
+    "status": "completed",
+    "output": {
+      "data": [
+        {
+          "processes": {
+            "c": {
+              "serviceName": "checkout"
+            },
+            "p": {
+              "serviceName": "payment"
+            }
+          },
+          "spans": [
+            {
+              "spanID": "1",
+              "processID": "c",
+              "operationName": "SubmitOrder",
+              "duration": 94000,
+              "tags": [
+                {
+                  "key": "error",
+                  "value": true
+                }
+              ]
+            },
+            {
+              "spanID": "2",
+              "processID": "p",
+              "operationName": "Charge",
+              "duration": 58000,
+              "references": [
+                {
+                  "refType": "CHILD_OF",
+                  "spanID": "1"
+                }
+              ],
+              "tags": [
+                {
+                  "key": "error",
+                  "value": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "{\"query\": \"sum(rate(http_requests_total{service_name=\\\"checkout\\\",status=~\\\"5..\\\"}[5m]))\", \"source\": \"metrics\", \"target\": \"checkout\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        0.2,
+        13,
+        14
+      ],
+      "baseline": [
+        0.1,
+        0.2,
+        0.3
+      ]
+    }
+  },
+  "{\"query\": \"\", \"source\": \"logs\", \"target\": \"payment\"}": {
+    "status": "completed",
+    "output": "09:57:02Z Charge failed after evaluation of paymentFailure. injected_error=true"
+  },
+  "{\"query\": \"paymentFailure\", \"source\": \"flags\", \"target\": \"payment\"}": {
+    "status": "completed",
+    "output": {
+      "key": "paymentFailure",
+      "value": true,
+      "previous": false,
+      "updatedAt": "2026-06-20T09:57:00Z"
+    }
+  },
+  "{\"query\": \"\", \"source\": \"logs\", \"target\": \"checkout\"}": {
+    "status": "completed",
+    "output": "09:57:03Z SubmitOrder Charge RPC returned INTERNAL"
+  },
+  "{\"query\": \"\", \"source\": \"deploys\", \"target\": \"checkout\"}": {
+    "status": "completed",
+    "output": "checkout v3.8 unchanged for 7 days"
+  }
+}

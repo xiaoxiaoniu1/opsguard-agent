@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from secrets import token_hex
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -25,15 +26,16 @@ class TestRunContext(unittest.TestCase):
 
     def test_evidence_redacts_secrets_without_hiding_token_usage(self):
         ctx = RunContext.create(self.root)
-        with patch.dict("os.environ", {"EXAMPLE_TOKEN": "known-secret-value"}):
-            ctx.emit("credentials", input_tokens=42, payload={"token": "literal-secret"},
-                     text="https://user:password@example.invalid/repo known-secret-value Bearer abcdef")
-            ctx.write_artifact("artifacts/output.txt", "password=another-secret")
+        ambient, literal, userinfo, bearer, inline = (token_hex() for _ in range(5))
+        with patch.dict("os.environ", {"EXAMPLE_TOKEN": ambient}):
+            ctx.emit("credentials", input_tokens=42, payload={"token": literal},
+                     text=f"https://user:{userinfo}@example.invalid/repo {ambient} Bearer {bearer}")
+            ctx.write_artifact("artifacts/output.txt", f"password={inline}")
         evidence = (ctx.artifacts_dir / "events.jsonl").read_text()
         artifact = (ctx.artifacts_dir / "artifacts/output.txt").read_text()
-        for secret in ("literal-secret", "user:password", "known-secret-value", "abcdef"):
+        for secret in (literal, userinfo, ambient, bearer):
             self.assertNotIn(secret, evidence)
-        self.assertNotIn("another-secret", artifact)
+        self.assertNotIn(inline, artifact)
         self.assertEqual(json.loads(evidence.splitlines()[-1])["input_tokens"], 42)
 
     def test_artifact_cannot_escape_directory(self):

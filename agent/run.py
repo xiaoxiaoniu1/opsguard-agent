@@ -13,18 +13,23 @@ from agent.agents.code_fix import code_fix
 from agent.agents.diagnose import clean_alert, diagnose, new_context
 from agent.core.run_context import redact
 from agent.core.schema import Diagnosis
+from agent.evolution.registry import policy_for, policy_hashes
 from agent.integrations import memory
 from agent.integrations.feishu import send_feishu_card
 from agent.integrations.ingest import alert_fingerprint, load_alert, seen_recently
+from agent.integrations.ops_tools import observation_record
 
 
 def _manifest(ctx):
-    hashes = {}
-    for folder in ('agent', '.claude/skills'):
+    policy = policy_for(ctx)
+    hashes = policy_hashes(policy) if policy else {}
+    folders = ('agent',) if policy else ('agent', '.claude/skills')
+    for folder in folders:
         for path in sorted((config.REPO_ROOT / folder).rglob('*')):
             if path.is_file() and '__pycache__' not in path.parts and path.suffix != '.pyc':
                 hashes[str(path.relative_to(config.REPO_ROOT))] = hashlib.sha256(path.read_bytes()).hexdigest()
     return {'run_id': ctx.run_id, 'model': config.MODEL, 'evaluation': ctx.evaluation,
+            'role_models': {'diagnose': config.DIAGNOSE_MODEL, 'fix': config.FIX_MODEL},
             'code_and_skills': hashes, 'memory': 'frozen_empty' if ctx.evaluation else 'configured',
             'limits': {'max_turns': ctx.max_turns, 'max_budget_usd': ctx.max_budget_usd},
             'observation_snapshot_sha256': hashlib.sha256(json.dumps(ctx.observation_snapshot,
@@ -51,16 +56,14 @@ async def _route(alert, ctx, dedup_store, verification_policy, publisher, report
         else:
             report['route'] = 'info_only'
         if diag.remediation_type == 'code_fix' or diag.also_code_fix:
-            fr = await code_fix(diag.model_dump(by_alias=True), ctx=ctx,
+            fr = await code_fix(report['diagnosis'], ctx=ctx,
                                 verification_policy=verification_policy, publisher=publisher)
             fix = fr['fix']
             report['fix'] = fix.model_dump()
             report['meta']['fix_meta'] = fr['meta']
-            verified = fix.verification.status == 'passed' and fix.verified
-            published = (verified and fix.publication.status == 'published'
-                         and fix.publication.head_sha == fix.verification.verified_commit
-                         and bool(fix.publication.pr_url))
-            if published:
+            # FixResult validates both the verification evidence and the published commit.
+            verified = fix.verified
+            if verified and fix.pr_url:
                 suffix = 'code_fix_pr'
             elif verified:
                 suffix = 'code_fix_verified'
@@ -108,17 +111,17 @@ async def run(alert, *, ctx=None, evaluation=False, dedup_store=None,
     # Each evaluation pair gets its own dedup store; production keeps TTL dedup.
     if ctx.evaluation and dedup_store is None:
         dedup_store = {}
-    report = {'alert': clean_alert(alert), 'diagnosis': None, 'fix': None, 'feishu': None,
+    alert = clean_alert(alert)
+    report = {'alert': alert, 'diagnosis': None, 'fix': None, 'feishu': None,
               'routing_note': None, 'route': 'run_failed', 'meta': {}}
     try:
         if observation_snapshot is not None:
             ctx.observation_snapshot = observation_snapshot
-        elif ctx.evaluation and config.EVAL_OBSERVATIONS_PATH:
+        elif ctx.evaluation and ctx.observation_backend is None and config.EVAL_OBSERVATIONS_PATH:
             ctx.observation_snapshot = json.loads(Path(config.EVAL_OBSERVATIONS_PATH).read_text())
         if verification_policy is None and config.VERIFICATION_POLICY_PATH:
             from agent.core.verification import load_policy
             verification_policy = load_policy(Path(config.VERIFICATION_POLICY_PATH))
-        alert = clean_alert(alert)
         ctx.write_artifact('manifest.json', _manifest(ctx))
         async with asyncio.timeout(ctx.remaining_seconds()):
             report = await _route(alert, ctx, dedup_store, verification_policy,
@@ -132,7 +135,7 @@ async def run(alert, *, ctx=None, evaluation=False, dedup_store=None,
     except asyncio.CancelledError:
         ctx.emit('run_cancelled')
         report.update(route='cancelled', actions=ctx.actions)
-        report['meta']['run_id'] = ctx.run_id
+        report['meta'].update(run_id=ctx.run_id, observations=[observation_record(o) for o in ctx.observations])
         _preserve_verification(report, ctx)
         ctx.write_artifact('report.json', report)
         raise
@@ -148,11 +151,12 @@ async def run(alert, *, ctx=None, evaluation=False, dedup_store=None,
             report['meta']['memory_write_status'] = 'unknown_after_timeout_or_error'
         ctx.emit('run_failed', reason=reason)
     report['actions'] = list(ctx.actions)
+    cost = ctx.spent_usd if ctx.cost_known else None
     report['meta'].update(run_id=ctx.run_id, evaluation=ctx.evaluation,
+                          observations=[observation_record(o) for o in ctx.observations],
                           confidence_threshold=config.CONFIDENCE_THRESHOLD,
                           total_latency_s=time.monotonic() - ctx.started,
-                          task_cost_usd=ctx.spent_usd if ctx.cost_known else None,
-                          total_cost_usd=ctx.spent_usd if ctx.cost_known else None,
+                          task_cost_usd=cost, total_cost_usd=cost,
                           task_cost_known=ctx.cost_known, known_cost_subtotal_usd=ctx.spent_usd,
                           task_usage=ctx.usage, task_turns=ctx.used_turns if ctx.turns_known else None,
                           artifacts_dir=str(ctx.artifacts_dir))

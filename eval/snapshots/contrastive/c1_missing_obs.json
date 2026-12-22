@@ -1,0 +1,38 @@
+{
+  "{\"query\": \"kafka_consumer_records_lag{service_name=\\\"fraud-detection\\\",topic=\\\"orders\\\"}[10m]\", \"source\": \"metrics\", \"target\": \"fraud-detection\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        35,
+        420,
+        1840
+      ],
+      "baseline": [
+        20,
+        25,
+        30,
+        25
+      ]
+    }
+  },
+  "{\"query\": \"sum(rate(kafka_messages_in_total{topic=\\\"orders\\\"}[5m]))\", \"source\": \"metrics\", \"target\": \"kafka\"}": {
+    "status": "unavailable",
+    "reason": "producer_exporter_offline"
+  },
+  "{\"query\": \"sum(rate(kafka_consumer_records_consumed_total{service_name=\\\"fraud-detection\\\",topic=\\\"orders\\\"}[5m]))\", \"source\": \"metrics\", \"target\": \"fraud-detection\"}": {
+    "status": "unavailable",
+    "reason": "consumer_exporter_offline"
+  },
+  "{\"query\": \"\", \"source\": \"status\", \"target\": \"fraud-detection\"}": {
+    "status": "unavailable",
+    "reason": "status_timeout"
+  },
+  "{\"query\": \"\", \"source\": \"logs\", \"target\": \"fraud-detection\"}": {
+    "status": "unavailable",
+    "reason": "log_store_timeout"
+  },
+  "{\"query\": \"\", \"source\": \"deploys\", \"target\": \"fraud-detection\"}": {
+    "status": "unavailable",
+    "reason": "deployment_history_offline"
+  }
+}

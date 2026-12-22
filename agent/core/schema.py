@@ -6,12 +6,25 @@
 """
 from __future__ import annotations
 
-from typing import Literal, Optional
+import json
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
 Kind = Literal["dependency", "resource", "deploy_regression", "config"]
 RemediationType = Literal["online_op", "code_fix", "info_only"]
+
+
+def model_payload(structured: Any, raw: Any) -> Any:
+    """Prefer SDK structured output and accept a JSON object inside a Markdown fence."""
+    if structured is not None:
+        return structured
+    if not isinstance(raw, str):
+        raise ValueError("missing_json_output")
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text[text.find("{"):text.rfind("}") + 1]
+    return json.loads(text)
 
 
 class TimeWindow(BaseModel):
@@ -122,6 +135,17 @@ DIAGNOSIS_JSON_SCHEMA = {
         "also_code_fix": {"type": "boolean"},
     },
 }
+
+
+class CodeAnalysis(BaseModel):
+    """只读分析角色返回给修复者的有限上下文。"""
+
+    model_config = {"extra": "forbid"}
+    location: str = Field(min_length=1, max_length=300)
+    evidence: list[str] = Field(min_length=1, max_length=5)
+    root_cause: str = Field(min_length=1, max_length=600)
+    fix_plan: str = Field(min_length=1, max_length=600)
+    confidence: float = Field(ge=0.0, le=1.0)
 
 
 class FixProposal(BaseModel):

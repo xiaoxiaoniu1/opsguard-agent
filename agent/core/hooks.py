@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 from claude_agent_sdk import HookMatcher
 
+from agent.core.code_aci import resolve_safe_path
+
 
 def _relative_pattern(value):
     if not isinstance(value, str):
@@ -15,7 +17,7 @@ def _within(path, root):
     return path.resolve().is_relative_to(root)
 
 
-def make_hooks(ctx, *, role, allowed_root, mcp_tools=()):
+def make_hooks(ctx, *, role, allowed_root, mcp_tools=(), write_allowed=None):
     root = Path(allowed_root).resolve()
     reads = {'Read', 'Grep', 'Glob'}
     writes = {'Write', 'Edit'} if role == 'fix' else set()
@@ -35,10 +37,30 @@ def make_hooks(ctx, *, role, allowed_root, mcp_tools=()):
         if known_skills:
             permitted.add('Skill')
 
+    def write_denial(name: str, path: Path, resolved: Path, content: object) -> str | None:
+        """Keep legacy edits available only when the ACI editor is disabled."""
+        relative = resolved.relative_to(root)
+        if any(part in {'.git', '.claude'} for part in relative.parts):
+            return 'protected_metadata'
+        if write_allowed is not None and not write_allowed(relative.as_posix()):
+            return 'protected_or_unapproved_path'
+        if 'mcp__fix__edit' not in permitted:
+            return None
+        # Check the supplied path as well as its destination, including symlink parents.
+        resolve_safe_path(root, path.relative_to(root).as_posix())
+        if name != 'Write' or resolved.exists() or not isinstance(content, str):
+            return 'use_mcp_edit'
+        if resolved.suffix == '.py':
+            try:
+                compile(content.encode('utf-8'), str(resolved), 'exec', dont_inherit=True)
+            except (SyntaxError, ValueError, RecursionError):
+                return 'syntax_error'
+        return None
+
     async def before(data, tool_use_id, _context):
         name = data.get('tool_name', '')
         args = data.get('tool_input')
-        allowed = name in permitted and isinstance(args, dict)
+        allowed = isinstance(name, str) and name in permitted and isinstance(args, dict)
         reason = 'tool_not_permitted'
         try:
             if allowed and name in reads | writes:
@@ -51,9 +73,8 @@ def make_hooks(ctx, *, role, allowed_root, mcp_tools=()):
                     allowed = resolved.is_relative_to(root)
                     reason = 'path_outside_task'
                     if allowed and name in writes:
-                        parts = resolved.relative_to(root).parts
-                        allowed = not any(part in {'.git', '.claude'} for part in parts)
-                        reason = 'protected_metadata'
+                        reason = write_denial(name, path, resolved, args.get('content'))
+                        allowed = reason is None
                     if allowed and name in {'Grep', 'Glob'} and resolved.is_dir():
                         # Do not depend on whether a particular CLI version follows
                         # symlinks while recursively scanning a directory.

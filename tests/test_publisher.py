@@ -1,4 +1,5 @@
 from pathlib import Path
+from secrets import token_hex
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -28,7 +29,7 @@ class PublisherTests(unittest.IsolatedAsyncioTestCase):
 
     def publisher(self, **kwargs):
         return GitHubPublisher(owner="upstream", fork_owner="learner", repo="demo", base="main",
-                               token="fake-offline-token", **kwargs)
+                               token=token_hex(), **kwargs)
 
     def pr(self, sha=None):
         return {"number": 7, "html_url": "https://github.com/upstream/demo/pull/7", "state": "open",

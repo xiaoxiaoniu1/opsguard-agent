@@ -1,30 +1,33 @@
 ---
 name: resource-cpu
-description: CPU / 资源型排查手册。当 CPU 飙高、延迟随流量上升（如 ad service CPU 飙高）时使用。给出 CPU 使用率、实时占用、流量对比区分流量驱动 vs 代码热点、延迟 p99 的起手式只读查询清单与判定规则。
+description: CPU 饱和或请求变慢时，对照流量、单请求延迟、发版和调用次数，区分容量不足、代码热点与依赖变慢。
 ---
 
-# 排查手册: CPU / 资源型
+# CPU 与请求延迟
 
-适用：CPU 飙高、延迟随流量上升（如 s2 ad service CPU 飙高）。
+## ① 必查证据链
 
-## 起手式查询清单
+将 `<svc>` 换成待查服务，逐条调用 `mcp__ops__observe`。先对齐调用速率、CPU 和延迟的时间窗，再核对发版与请求日志。
 
-1. **该服务先查有哪些指标**（Prometheus）：
-   ```
-   curl -s --data-urlencode 'query={service_name="<svc>"}' 'http://localhost:9090/api/v1/query'
-   ```
-   本环境没有 `container_cpu_*` 一类的 cAdvisor 指标；CPU 信号按语言栈落在不同指标名上——JVM 服务（如 ad）用 `jvm_cpu_recent_utilization_ratio{service_name="<svc>"}`，Python 服务用 `process_runtime_cpython_cpu_utilization_ratio{service_name="<svc>"}`，其它语言用 `process_cpu_utilization_ratio{service_name="<svc>"}`；直接用第一步查到的指标名，不要凭猜测拼。若该服务在 Prometheus 里没有任何指标，跳过 Prometheus，直接用 `docker stats`/`docker inspect` 判断。
+```jsonl
+{"source": "metrics", "target": "<svc>", "query": "sum(rate(traces_span_metrics_calls_total{service_name=\"<svc>\"}[5m]))"}
+{"source": "metrics", "target": "<svc>", "query": "process_cpu_utilization_ratio{service_name=\"<svc>\"}[10m]"}
+{"source": "metrics", "target": "<svc>", "query": "histogram_quantile(0.99, sum by (le) (rate(traces_span_metrics_duration_milliseconds_bucket{service_name=\"<svc>\"}[5m])))"}
+{"source": "deploys", "target": "<svc>", "query": ""}
+{"source": "logs", "target": "<svc>", "query": ""}
+{"source": "traces", "target": "<svc>", "query": ""}
+```
 
-2. **实时**：（k8s）`kubectl top pod -l app=<svc>`；（docker）`docker stats --no-stream` 看该服务 CPU。
+CPU 为空时按运行时改查 jvm_cpu_recent_utilization_ratio 或 process_runtime_cpython_cpu_utilization_ratio。直方图为空时查慢 Span 和请求日志。Span 调用数可能随单请求子调用增加，用入口日志核实流量。各指标只与自身 baseline 比较，单点无基线时不推断变化方向。
 
-3. **流量 vs 热点**：对比该服务的调用量（`traces_span_metrics_calls_total{service_name="<svc>"}`）。
-   - 调用量同步上升 → 流量驱动，扩容/限流即可。
-   - 调用量平稳但 CPU 飙高 → 代码热点（死循环/低效算法），可能 `code_fix`。
+## ② 正常态基线与故障特征
 
-4. **延迟**：`histogram_quantile(0.99, rate(traces_span_metrics_duration_milliseconds_bucket{service_name="<svc>"}[5m]))` 看 p99 是否随之恶化。
+| 正常态基线 | 故障特征 | 决策 |
+| --- | --- | --- |
+| 单请求耗时稳定 | 请求量成倍增长、CPU 接近上限，单请求 P99 仍在基线范围 | resource，online_op，建议扩容或限流 |
+| 请求量、每请求查询次数稳定 | 流量持平，发版后 CPU 与延迟陡升，日志显示每项重复查库 | deploy_regression，code_fix，引用新增重复调用和版本 |
+| 下游耗时平稳 | 本地 CPU 变化小，下游率先变慢 | 查依赖日志与调用链，定位失败跳 |
 
-## 判定
+## ③ 缺证据降级规则
 
-- 流量上涨导致 CPU 高 → **`online_op`**（抬高资源上限 / 扩副本 / 限流），`remediation_detail` 写"抬高 limits 或扩到 N 副本或加限流"。授权工作负载可 `kubectl set resources deploy/<svc> --limits=...`（docker 后端为 `docker update`）自动止血。
-- 流量平稳但 CPU 高、能定位到代码热点 → `code_fix`（需高置信度）。
-- 不确定 → 优先 `online_op` 先止血。
+关键指标 unavailable 且无替代证据、发版与故障时间冲突或无法区分流量和单请求成本时，设 confidence < 0.6，列出冲突并转人工。未定位时 suspect_service 填 unknown，不直接扩容告警服务。

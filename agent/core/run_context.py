@@ -9,8 +9,11 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from uuid import uuid4
+
+if TYPE_CHECKING:
+    from agent.evolution.schemas import Policy
 
 
 class BudgetExceeded(RuntimeError):
@@ -19,7 +22,8 @@ class BudgetExceeded(RuntimeError):
 
 _SECRET_KEY = re.compile(r"(?:secret|password|api.?key|authorization|cookie|(?:^|[_-])(?:auth[_-]?|access[_-]?)?token(?:$|[_-]))", re.I)
 _SECRET_ASSIGNMENT = re.compile(
-    r"(?i)((?:api[_-]?key|auth[_-]?token|password|secret|access[_-]?token)\s*[=:]\s*)([^\s,;]+)"
+    r"""(?i)((?:api[_-]?key|auth[_-]?token|password|secret|access[_-]?token|\btoken)["']?\s*[=:]\s*)"""
+    r"""(?:(["'])(?:\\.|(?!\2)[^\\])*\2|[^\s,;&}]+)"""
 )
 
 
@@ -35,7 +39,7 @@ def redact(value: Any) -> Any:
     if isinstance(value, str):
         result = re.sub(r"(https?://)[^/\s@]+@", r"\1[REDACTED]@", value)
         result = re.sub(r"(?i)(Bearer\s+)[^\s\"']+", r"\1[REDACTED]", result)
-        result = _SECRET_ASSIGNMENT.sub(r"\1[REDACTED]", result)
+        result = _SECRET_ASSIGNMENT.sub(r"\1\2[REDACTED]\2", result)
         for key, secret in os.environ.items():
             if _SECRET_KEY.search(key) and len(secret) >= 6:
                 result = result.replace(secret, "[REDACTED]")
@@ -66,11 +70,13 @@ class RunContext:
     sdk_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     action_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     _sequence: int = 0
+    observation_backend: Any = None
+    evolution_policy: Policy | None = None
 
     @classmethod
     def create(cls, root: Path, *, timeout_s: float = 300,
                max_turns: int = 50, max_budget_usd: float | None = 1.0,
-               evaluation: bool = False) -> "RunContext":
+               evaluation: bool = False, observation_backend: Any = None) -> "RunContext":
         if not math.isfinite(timeout_s) or timeout_s <= 0 or max_turns <= 0:
             raise ValueError("positive finite timeout and positive turns required")
         if max_budget_usd is not None and (not math.isfinite(max_budget_usd) or max_budget_usd <= 0):
@@ -80,7 +86,7 @@ class RunContext:
         workspace = artifacts / "workspace"
         workspace.mkdir(parents=True, exist_ok=False)
         ctx = cls(run_id, workspace, artifacts, time.monotonic() + timeout_s,
-                  max_turns, max_budget_usd, evaluation)
+                  max_turns, max_budget_usd, evaluation, observation_backend=observation_backend)
         ctx.emit("run_started", evaluation=evaluation,
                  limits={"timeout_s": timeout_s, "max_turns": max_turns,
                          "max_budget_usd": max_budget_usd})

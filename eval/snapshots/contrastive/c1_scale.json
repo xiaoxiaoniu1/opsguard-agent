@@ -1,0 +1,64 @@
+{
+  "{\"query\": \"kafka_consumer_records_lag{service_name=\\\"fraud-detection\\\",topic=\\\"orders\\\"}[10m]\", \"source\": \"metrics\", \"target\": \"fraud-detection\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        35,
+        420,
+        1840
+      ],
+      "baseline": [
+        20,
+        25,
+        30,
+        25
+      ]
+    }
+  },
+  "{\"query\": \"sum(rate(kafka_messages_in_total{topic=\\\"orders\\\"}[5m]))\", \"source\": \"metrics\", \"target\": \"kafka\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        100,
+        220,
+        310
+      ],
+      "baseline": [
+        95,
+        100,
+        105
+      ]
+    }
+  },
+  "{\"query\": \"sum(rate(kafka_consumer_records_consumed_total{service_name=\\\"fraud-detection\\\",topic=\\\"orders\\\"}[5m]))\", \"source\": \"metrics\", \"target\": \"fraud-detection\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        99,
+        110,
+        112
+      ],
+      "baseline": [
+        94,
+        98,
+        102
+      ]
+    }
+  },
+  "{\"query\": \"\", \"source\": \"status\", \"target\": \"fraud-detection\"}": {
+    "status": "completed",
+    "output": {
+      "ready": 3,
+      "desired": 3,
+      "restarts": 0
+    }
+  },
+  "{\"query\": \"\", \"source\": \"logs\", \"target\": \"fraud-detection\"}": {
+    "status": "completed",
+    "output": "09:59:41Z orders partitions=12 members=3 heartbeat=ok commits=112/s retries=0 errors=0"
+  },
+  "{\"query\": \"\", \"source\": \"deploys\", \"target\": \"fraud-detection\"}": {
+    "status": "completed",
+    "output": "fraud-detection v2.3.0 stable since 2026-06-12. No releases in the last 24h."
+  }
+}

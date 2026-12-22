@@ -1,0 +1,103 @@
+{
+  "{\"query\": \"\", \"source\": \"traces\", \"target\": \"checkout\"}": {
+    "status": "completed",
+    "output": {
+      "data": [
+        {
+          "processes": {
+            "c": {
+              "serviceName": "checkout"
+            },
+            "p": {
+              "serviceName": "payment"
+            }
+          },
+          "spans": [
+            {
+              "spanID": "1",
+              "processID": "c",
+              "operationName": "SubmitOrder",
+              "duration": 94000,
+              "tags": [
+                {
+                  "key": "error",
+                  "value": true
+                }
+              ]
+            },
+            {
+              "spanID": "2",
+              "processID": "p",
+              "operationName": "Charge",
+              "duration": 58000,
+              "references": [
+                {
+                  "refType": "CHILD_OF",
+                  "spanID": "1"
+                }
+              ],
+              "tags": [
+                {
+                  "key": "error",
+                  "value": false
+                }
+              ]
+            },
+            {
+              "spanID": "3",
+              "processID": "c",
+              "operationName": "BuildReceipt",
+              "duration": 6000,
+              "references": [
+                {
+                  "refType": "CHILD_OF",
+                  "spanID": "1"
+                }
+              ],
+              "tags": [
+                {
+                  "key": "error",
+                  "value": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "{\"query\": \"sum(rate(http_requests_total{service_name=\\\"checkout\\\",status=~\\\"5..\\\"}[5m]))\", \"source\": \"metrics\", \"target\": \"checkout\"}": {
+    "status": "success",
+    "output": {
+      "samples": [
+        0.2,
+        13,
+        14
+      ],
+      "baseline": [
+        0.1,
+        0.2,
+        0.3
+      ]
+    }
+  },
+  "{\"query\": \"\", \"source\": \"logs\", \"target\": \"payment\"}": {
+    "status": "completed",
+    "output": "09:57:10Z Charge returned OK"
+  },
+  "{\"query\": \"paymentFailure\", \"source\": \"flags\", \"target\": \"payment\"}": {
+    "status": "completed",
+    "output": {
+      "key": "paymentFailure",
+      "value": false
+    }
+  },
+  "{\"query\": \"\", \"source\": \"logs\", \"target\": \"checkout\"}": {
+    "status": "completed",
+    "output": "09:57:11Z checkout v3.9 BuildReceipt KeyError: tax_region after Charge succeeded"
+  },
+  "{\"query\": \"\", \"source\": \"deploys\", \"target\": \"checkout\"}": {
+    "status": "completed",
+    "output": "09:57:00Z checkout v3.8 -> v3.9 changed receipt formatting"
+  }
+}

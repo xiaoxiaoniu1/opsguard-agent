@@ -21,6 +21,7 @@ from uuid import uuid4
 from claude_agent_sdk import AssistantMessage, ResultMessage, ToolResultBlock, ToolUseBlock, UserMessage
 
 from agent import config
+from agent.core.code_aci import smart_edit
 from agent.core.run_context import RunContext
 from agent.core.verification import VerificationPolicy
 from agent.integrations.ops_tools import OBSERVE_TOOL, observe
@@ -109,18 +110,16 @@ async def run_demo(output: Path) -> dict:
     async def fake_query(*, prompt, options):
         is_fix = "Write" in options.tools
         call_id = "demo-fix" if is_fix else "demo-observation"
-        name = "Write" if is_fix else OBSERVE_TOOL
         if is_fix:
-            path = Path(options.cwd) / "app.py"
-            content = path.read_text().replace("sorted(values)", "sorted(values, reverse=True)")
-            args = {"file_path": str(path), "content": content}
+            name = "mcp__fix__edit" if "mcp__fix__edit" in options.allowed_tools else "Edit"
+            args = {"file_path": "app.py", "old_text": "sorted(values)", "new_text": "sorted(values, reverse=True)"}
         else:
-            args = request
+            name, args = OBSERVE_TOOL, request
         yield AssistantMessage(content=[ToolUseBlock(id=call_id, name=name, input=args)], model=MODEL_LABEL)
         await _hooks(options, "PreToolUse", name, args, call_id)
         if is_fix:
-            path.write_text(content, encoding="utf-8")
-            response = {"status": "completed", "simulated_tool_dispatch": True}
+            response = smart_edit(Path(options.cwd), args["file_path"], args["old_text"], args["new_text"])
+            response["simulated_tool_dispatch"] = True
         else:
             response = await observe(args, ctx)
         await _hooks(options, "PostToolUse", name, args, call_id, response)
@@ -134,7 +133,8 @@ async def run_demo(output: Path) -> dict:
                      "evidence": ["固定模拟观测：要求降序，实际升序"], "also_code_fix": False}
         yield _terminal(value)
 
-    with patch("agent.core.sdk_runner.query", side_effect=fake_query), patch.object(config, "MODEL", MODEL_LABEL):
+    with patch("agent.core.sdk_runner.query", side_effect=fake_query), \
+         patch.multiple(config, MODEL=MODEL_LABEL, DIAGNOSE_MODEL=MODEL_LABEL, FIX_MODEL=MODEL_LABEL):
         report = await run(alert, ctx=ctx, evaluation=True, verification_policy=policy,
                            observation_snapshot=snapshot)
     report["meta"]["model_execution"] = "simulated"

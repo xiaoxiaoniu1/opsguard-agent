@@ -1,0 +1,14 @@
+{
+  "alertname": "KafkaConsumerLag",
+  "service": "kafka",
+  "labels": {
+    "service": "kafka",
+    "severity": "warning",
+    "topic": "orders",
+    "consumer": "fraud-detection"
+  },
+  "annotations": {
+    "summary": "orders 主题的消费积压持续增长。"
+  },
+  "startsAt": "2026-06-20T10:00:00Z"
+}

@@ -1,0 +1,12 @@
+{
+  "alertname": "HighErrorRate",
+  "service": "checkout",
+  "labels": {
+    "service": "checkout",
+    "severity": "warning"
+  },
+  "annotations": {
+    "summary": "结账接口的 5xx 比例持续超过告警阈值。"
+  },
+  "startsAt": "2026-06-20T10:00:00Z"
+}

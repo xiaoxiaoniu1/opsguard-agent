@@ -1,3 +1,4 @@
+from secrets import token_hex
 import tempfile
 from pathlib import Path
 import unittest
@@ -100,7 +101,7 @@ class TestToolBoundaries(unittest.IsolatedAsyncioTestCase):
                 self.assertNotEqual(remediation.classify_command(command)['decision'], 'allow')
 
     async def test_sdk_options_explicit_tools_mcp_and_secret_overrides(self):
-        with patch.dict('os.environ', {'GITHUB_TOKEN': 'publish-secret', 'CUSTOM_API_KEY': 'ambient-secret',
+        with patch.dict('os.environ', {'GITHUB_TOKEN': token_hex(), 'CUSTOM_API_KEY': token_hex(),
                                        'GOOGLE_APPLICATION_CREDENTIALS': '/ambient/credential.json',
                                        'CLAUDE_CODE_USE_BEDROCK': '1'}):
             options = build_options(cwd=self.root, tools=['Read', 'Skill', ops_tools.OBSERVE_TOOL],

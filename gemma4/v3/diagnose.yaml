@@ -1,0 +1,12 @@
+name: opsguard_diagnose
+model: gemma-4-31b-it-qat-w4a16-ct
+instruction: !include prompts/diagnose.md
+output_key: diagnosis
+disallow_transfer_to_parent: true
+disallow_transfer_to_peers: true
+tools:
+  - read_file
+  - search_similar_code
+  - get_code_neighbors
+  - get_status
+generate_content_config: !include configs/sampling.yaml

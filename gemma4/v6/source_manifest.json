@@ -1,0 +1,50 @@
+{
+  "source_author": "HuaiNan (HuaiNan54321)",
+  "source_project": "AIops-agent tutorial",
+  "source_version": "local snapshot identified by SHA-256, Git metadata unavailable",
+  "authorization": "User confirmed author authorization for Kaggle submission in this chat on 2026-11-15",
+  "files": [
+    {
+      "path": "agent/agents/code_fix.py",
+      "sha256": "1df73f3b6ba387cdaa14c20483b024c6bd0ea52308baa800fbcdde33d8ae6812"
+    },
+    {
+      "path": "agent/agents/prompts.py",
+      "sha256": "4fa7a3da292e9a9dbe1d2a40efe4cf8489e0493d404a060a07018b4e57d144d6"
+    },
+    {
+      "path": "agent/core/sdk_runner.py",
+      "sha256": "7dc175e9535563b08418c9c15efba52487a053e151cadf6e8f35610ace10c8ba"
+    },
+    {
+      "path": "agent/config.py",
+      "sha256": "3c8cba615b958a6ce6f25a7a3d003d799a5ee51d49bbd02cf933db8881cddda3"
+    }
+  ],
+  "baseline_submission_sha256": "8902305fbbdffbd60b2181b1ce533cb8a1a09faebaead3e1c47363b2447bc318",
+  "references": [
+    {
+      "author": "Igor Zharov",
+      "notebook_version": "V10",
+      "url": "https://www.kaggle.com/code/flexonafft/gemma-4-budget-aware-coding-agent-v2",
+      "license": "Apache-2.0",
+      "reference_prompt_sha256": "7f8dde62578a247ffbfc1a519b712ae65849fcfae1ee70c49e0628cab74cbef6",
+      "adapted_idea": "call phase budgeting and non-empty eligible patch",
+      "copied_source": false
+    },
+    {
+      "author": "Hanif Noer Rofiq",
+      "notebook_version": "V7",
+      "url": "https://www.kaggle.com/code/hanifnoerrofiq/patchsmith-gemma-4-developer-agent",
+      "license": "Apache-2.0",
+      "reference_prompt_sha256": "02f5e202b2649305cc5bcc9f9734a0a0b6ad35d094bac1e872f57c12907af361",
+      "adapted_idea": "verification reserve and focused validation",
+      "copied_source": false
+    }
+  ],
+  "task_spec_sha256": "e073c5492da050c1ceee252764fbec68916ac9da0765d3fe884e25b7071953b4",
+  "parent_submission_sha256": "931ad01adc3a090555592b166ab4a81580d9427c29bd4e198bf21883633c06cd",
+  "version": "v6-自研工具",
+  "engine_sha256": "d4b9e415b1afb4d0ac459d3e24f38b46d11b1ec9421a17c29457a7dca9ea4769",
+  "tool_sha256": "564ba0899651d8cef7c9855f395eb3b7db96d7d6e382cfa73e2c3f15cb589ae6"
+}

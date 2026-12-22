@@ -1,0 +1,12 @@
+name: opsguard_single_fixer
+model: gemma-4-31b-it-qat-w4a16-ct
+description: Single-role repair agent derived from the AIOps tutorial code_fix flow, adapted to hidden-test grading.
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+generate_content_config: !include configs/sampling.yaml

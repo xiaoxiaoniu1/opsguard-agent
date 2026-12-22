@@ -1,0 +1,8 @@
+name: code_analyzer
+description: Read-only analyzer. Given an issue summary and what the fixer already found, returns the fix location, evidence, root cause, fix plan and confidence.
+model: gemma-4-31b-it-qat-w4a16-ct
+instruction: !include ../prompts/analyzer.md
+tools:
+  - run_command
+  - read_file
+generate_content_config: !include ../configs/analyzer_sampling.yaml

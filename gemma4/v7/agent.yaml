@@ -1,0 +1,16 @@
+name: opsguard_fixer
+model: gemma-4-31b-it-qat-w4a16-ct
+description: Root repair agent with optional read-only location analysis.
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+  - agent_tool:
+      config_path: sub_agents/code_analyzer.yaml
+      skip_summarization: true
+skills: [skills/opsguard-tools]
+generate_content_config: !include configs/sampling.yaml

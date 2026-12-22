@@ -1,0 +1,6 @@
+agent_class: SequentialAgent
+name: opsguard_code_repair
+description: Read-only diagnosis followed by candidate patch generation for a Kaggle software engineering task.
+sub_agents:
+  - config_path: diagnose.yaml
+  - config_path: repair.yaml

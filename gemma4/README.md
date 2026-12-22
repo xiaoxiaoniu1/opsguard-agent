@@ -1,0 +1,20 @@
+# OpsGuard 代码修复 Agent 架构演进与消融套件（Gemma 4 31B）
+
+本目录收录了从 OpsGuard 代码修复阶段提取并在统一 `Gemma 4 31B`（`gemma-4-31b-it-qat-w4a16-ct`）基座上演进的各版声明式 Agent 配置、自研纯标准库代码 ACI 工具（`ogt.py`）与逐题轨迹归因分析器（`eval/analyze_results.py`），同时与 `scripts/server/gemma_matrix.py`（默认 `--assets gemma4`）直接对接。
+
+## 版本矩阵与架构差异
+
+| 目录 | 对应版本 | 架构形态 | 预算（时长 / 计费调用 / 轮数） | 核心变化 | Kaggle 隐藏榜（Public / Private） |
+|---|---|---|---|---|---|
+| [`C0/`](C0) | `v2` 单角色基线 | 单角色修复 | `4 min / 40 calls / 50 turns` | 原版 `code_fix` 移植；无现成红测试时倾向回滚产出空补丁 | `0.12` / `0.13` |
+| [`v3/`](v3) | `v3` 固定双角色 | `SequentialAgent` 串行 | `4 min / 40 calls / 50 turns` | 每题固定先跑只读诊断角色；修复角色无 `run_command` | `0.05` / `0.05` |
+| [`v4/`](v4) | `v4` 双角色测试反馈 | `SequentialAgent` 串行 | `4 min / 40 calls / 50 turns` | 修复阶段补回 `run_command` 针对性测试反馈闭环 | `0.05` / `0.08` |
+| [`v5/`](v5) | `v5` 预算与策略修正 | 单角色修复 | `8 min / 28 calls / 80 turns` | 题面即规格、分段调用提醒（第 18 次触发 `budget_warning`）、非空补丁门禁 | **`0.18` / `0.15`** |
+| [`v6/`](v6) | `v6` 自研代码 ACI | 单角色 + `ogt.py` | `8 min / 28 calls / 80 turns` | 挂载纯标准库代码 ACI：AST 异构图 `locate`、语法门禁 `edit`、`sys.setprofile` 动态 `trace`、提交前 `check` | 已提交评测中 |
+| [`v7/`](v7) | `v7` 按需上下文隔离双角色 | 根修复者 + `agent_tool` | `8 min / 28 calls / 80 turns` | 在 `v6` 基础上以修复者为根，仅在首轮定位存在跨文件歧义时按需委派 1 次只读 `code_analyzer`（`skip_summarization: true`） | 待提交评测 |
+
+## 本地与服务器评测说明
+
+- 轨迹归因与翻转对比脚本：[`eval/analyze_results.py`](eval/analyze_results.py)（单元测试位于 [`eval/tests/test_analyze_results.py`](eval/tests/test_analyze_results.py)）。
+- 远程集群 129 道公开题配对消融（`C0` / `C1` / `C2(v5)` / `C4(v6)` / `C5(v7)`）：见仓库根目录 [`scripts/server/run_gemma4_ablation.sh`](../scripts/server/run_gemma4_ablation.sh) 与 [`scripts/server/gemma_matrix.py`](../scripts/server/gemma_matrix.py)。
+- 官方评测题目数据（`tasks.jsonl` 与 `snapshots/`）及官方判分 wheel 不随本仓库分发，请按比赛规则在已授权环境中单独拉取。

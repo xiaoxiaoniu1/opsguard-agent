@@ -1,0 +1,105 @@
+{
+  "schema_version": "ATIF-v1.7",
+  "agent": {
+    "name": "adk-eval-core",
+    "version": "1.0"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "source": "user",
+      "message": "Synthetic contract. Fix ranking."
+    },
+    {
+      "step_id": 2,
+      "source": "agent",
+      "tool_calls": [
+        {
+          "tool_call_id": "call_2",
+          "function_name": "get_status",
+          "arguments": {},
+          "extra": {
+            "author": "opsguard_fixer"
+          }
+        }
+      ],
+      "observation": {
+        "content": "{\"status\": \"ok\"}",
+        "extra": {
+          "tool_name": "get_status"
+        }
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 3,
+      "source": "agent",
+      "tool_calls": [
+        {
+          "tool_call_id": "call_3",
+          "function_name": "read_file",
+          "arguments": {
+            "filepath": "app.py"
+          },
+          "extra": {
+            "author": "opsguard_fixer"
+          }
+        }
+      ],
+      "observation": {
+        "content": "{\"status\": \"ok\"}",
+        "extra": {
+          "tool_name": "read_file"
+        }
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 4,
+      "source": "agent",
+      "tool_calls": [
+        {
+          "tool_call_id": "call_4",
+          "function_name": "edit_file",
+          "arguments": {
+            "filepath": "app.py",
+            "old_string": "1",
+            "new_string": "2"
+          },
+          "extra": {
+            "author": "opsguard_fixer"
+          }
+        }
+      ],
+      "observation": {
+        "content": "{\"status\": \"ok\"}",
+        "extra": {
+          "tool_name": "edit_file"
+        }
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 5,
+      "source": "agent",
+      "tool_calls": [
+        {
+          "tool_call_id": "call_5",
+          "function_name": "submit_patch",
+          "arguments": {},
+          "extra": {
+            "author": "opsguard_fixer"
+          }
+        }
+      ],
+      "observation": {
+        "content": "{\"status\": \"ok\"}",
+        "extra": {
+          "tool_name": "submit_patch"
+        }
+      },
+      "llm_call_count": 1
+    }
+  ],
+  "notes": "Synthetic fixture serialized by adk-eval-core 0.1.0. No real model call."
+}

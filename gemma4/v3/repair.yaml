@@ -1,0 +1,13 @@
+name: opsguard_candidate
+model: gemma-4-31b-it-qat-w4a16-ct
+instruction: !include prompts/repair.md
+disallow_transfer_to_parent: true
+disallow_transfer_to_peers: true
+tools:
+  - read_file
+  - search_similar_code
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+generate_content_config: !include configs/sampling.yaml

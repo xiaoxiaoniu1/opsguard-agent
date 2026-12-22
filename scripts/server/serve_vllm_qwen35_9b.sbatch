@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=opsguard-qwen
 #SBATCH --partition=partition_1
-#SBATCH --exclude=node1,node4
+#SBATCH --nodelist=node4
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --gres=gpu:2
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=40G
+#SBATCH --cpus-per-task=16
+#SBATCH --mem=64G
+#SBATCH --time=24:00:00
 #SBATCH --output=opsguard-qwen-%j.log
 set -euo pipefail
 if [[ ${1:-} == --dry-run ]]; then

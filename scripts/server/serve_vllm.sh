@@ -17,6 +17,11 @@ cmd=("$vllm" serve "$model" --served-model-name "$alias_name" --host 127.0.0.1 -
      --tensor-parallel-size 2 --disable-custom-all-reduce --max-model-len 32768 "${options[@]}")
 if [[ ${1:-} == --dry-run ]]; then printf '%q ' "${cmd[@]}"; printf '\n'; exit 0; fi
 [[ -n ${SLURM_JOB_ID:-} && -d $model && -x $vllm ]] || { echo 'Check Slurm allocation, model and vLLM' >&2; exit 1; }
+compat=${OPSGUARD_CUDA_COMPAT:-/data1/xli/vllm_cache/cuda_compat_13_0/usr/local/cuda-13.0/compat}
+gpu_name=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n1 || true)
+if [[ -d $compat && $gpu_name != *GeForce* ]]; then
+    export LD_LIBRARY_PATH="$compat${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 if [[ " ${options[*]} " != *" --dtype "* ]]; then
     cc=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n1 | cut -d. -f1 || true)
     if [[ $cc =~ ^[0-9]+$ ]] && (( cc < 8 )); then

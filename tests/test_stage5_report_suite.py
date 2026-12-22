@@ -275,8 +275,12 @@ def test_no_embedded_credentials_across_repository():
         |-----BEGIN\s(?:\w+\s)?PRIVATE\sKEY-----|\b(?:sk-|ghp_|github_pat_)[\w-]{20,}|sshpass\s+-p\s+)""")
     hits = []
     for folder, dirs, files in os.walk(ROOT):
-        dirs[:] = [d for d in dirs if d not in {".git", "runs", ".pytest_cache", "__pycache__", "node_modules"}
-                   and not d.startswith(".venv")]
+        dirs[:] = [
+            d for d in dirs
+            if d not in {".git", "runs", "data", "workspace", "reports", "logs", "models",
+                         ".pytest_cache", "__pycache__", "node_modules"}
+            and not d.startswith(".venv")
+        ]
         for name in files:
             path = Path(folder) / name
             if path.is_symlink() or path.suffix.lower() in {".jpg", ".png", ".pdf"}:

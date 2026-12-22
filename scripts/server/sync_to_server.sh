@@ -17,7 +17,7 @@ fi
 sync_files() {
     local dest=$remote$1
     shift
-    local args=(rsync -az --safe-links -e "ssh -o BatchMode=yes" "--rsync-path=mkdir -p $dest && rsync"
+    local args=(rsync -az --safe-links -e "ssh -o BatchMode=yes -o ProxyCommand=none" "--rsync-path=mkdir -p $dest && rsync"
         --exclude=.git --exclude=runs/ --exclude=.venv/ --exclude=__pycache__/ --exclude='*.pyc'
         --exclude=.pytest_cache/ --exclude=.DS_Store --include=.env.example --exclude='.env*'
         --exclude='*.pem' --exclude='*.key' --exclude='credentials*' --exclude=settings.local.json

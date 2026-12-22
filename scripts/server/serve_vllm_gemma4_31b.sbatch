@@ -5,8 +5,8 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --gres=gpu:2
-#SBATCH --cpus-per-task=16
-#SBATCH --mem=64G
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=40G
 #SBATCH --output=opsguard-gemma-%j.log
 set -euo pipefail
 if [[ ${1:-} == --dry-run ]]; then

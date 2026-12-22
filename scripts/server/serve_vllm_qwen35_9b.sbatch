@@ -17,5 +17,5 @@ fi
 export OPSGUARD_PORT=${OPSGUARD_PORT:-18100}
 model=${OPSGUARD_QWEN_MODEL_DIR:-/data1/xli/model_cache/modelscope/Qwen/Qwen3.5-9B}
 alias_name=Qwen/Qwen3.5-9B
-options=(--default-chat-template-kwargs '{"enable_thinking":false}')
+options=(--language-model-only --default-chat-template-kwargs '{"enable_thinking":false}')
 source scripts/server/serve_vllm.sh

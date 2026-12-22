@@ -6,15 +6,23 @@ export PYTHONDONTWRITEBYTECODE=1
 port=$OPSGUARD_PORT
 [[ $port =~ ^181(0[0-9]|10)$ ]] || { echo 'Expected port 18100-18110' >&2; exit 2; }
 vllm=${OPSGUARD_VLLM:-/data1/xli/conda_envs/hello_agents/bin/vllm}
+export PATH="$(dirname "$vllm"):/usr/local/cuda/bin:$PATH"
 export VLLM_CACHE_ROOT=${OPSGUARD_VLLM_CACHE:-/data1/xli/vllm_cache}
+export VLLM_USE_FLASHINFER_SAMPLER=0 VLLM_ALLREDUCE_USE_FLASHINFER=0 TOKENIZERS_PARALLELISM=false
 export TMPDIR="$PWD/runs/tmp/${SLURM_JOB_ID:-$$}" XDG_CACHE_HOME="$PWD/runs/cache"
 export HF_HOME="$XDG_CACHE_HOME/huggingface" TRITON_CACHE_DIR="$XDG_CACHE_HOME/triton"
 export SINGULARITY_CACHEDIR="$XDG_CACHE_HOME/singularity" SINGULARITY_TMPDIR="$TMPDIR"
 export MSWEA_CONFIG_DIR="$PWD/runs/mini-config" PYTHON_DOTENV_DISABLED=1
 cmd=("$vllm" serve "$model" --served-model-name "$alias_name" --host 127.0.0.1 --port "$port"
-     --tensor-parallel-size 2 --max-model-len 32768 "${options[@]}")
+     --tensor-parallel-size 2 --disable-custom-all-reduce --max-model-len 32768 "${options[@]}")
 if [[ ${1:-} == --dry-run ]]; then printf '%q ' "${cmd[@]}"; printf '\n'; exit 0; fi
 [[ -n ${SLURM_JOB_ID:-} && -d $model && -x $vllm ]] || { echo 'Check Slurm allocation, model and vLLM' >&2; exit 1; }
+if [[ " ${options[*]} " != *" --dtype "* ]]; then
+    cc=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n1 | cut -d. -f1 || true)
+    if [[ $cc =~ ^[0-9]+$ ]] && (( cc < 8 )); then
+        cmd+=(--dtype half --enforce-eager)
+    fi
+fi
 jobs=$(squeue --noheader --states=RUNNING,CONFIGURING,COMPLETING --nodelist="${SLURMD_NODENAME:?}" --format='%j')
 if grep -iq wsdm <<< "$jobs"; then echo 'Node has a wsdm job, leaving allocation' >&2; exit 1; fi
 attempts=${OPSGUARD_HEALTH_ATTEMPTS:-180}

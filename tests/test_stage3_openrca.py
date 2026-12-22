@@ -192,8 +192,16 @@ def test_parquet_is_lazy_and_uses_the_same_cutoff(cascade):
             observe(ctx, "metrics")
         assert observe(ctx, "logs")["status"] == "success"
     else:
-        pq.write_table(pa.table({"timestamp": [80, 90, 130, 131], "cmdb_id": ["node"] * 4,
-                                 "kpi_name": ["load"] * 4, "value": [1, 3, 7, 999]}), path)
+        pq.write_table(
+            pa.table({
+                "timestamp": [10, 20, 80, 90, 130, 131, 500, 600],
+                "cmdb_id": ["node"] * 8,
+                "kpi_name": ["load"] * 8,
+                "value": [99, 99, 1, 3, 7, 999, 999, 999],
+            }),
+            path,
+            row_group_size=2,
+        )
         profile, = observe(ctx, "metrics", "node")["structured_summary"]["ranking"]
         assert profile["first_anomaly_ts"] == 130 and profile["peak_zscore"] == 5
 

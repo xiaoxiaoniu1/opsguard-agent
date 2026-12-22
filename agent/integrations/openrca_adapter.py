@@ -28,24 +28,76 @@ _COMPONENT_FIELDS = (
 )
 _WIDE_METRICS = ("rr", "sr", "cnt", "count", "mrt", "avg_time", "num", "succee_num", "succee_rate")
 _LOG_ERROR = re.compile(r"error|fail|exception|timeout|exhaust|fatal", re.I)
+_TIME_FIELDS = ("timestamp", "startTime", "start_time", "ts", "time")
 
 _Row = dict[str, Any]
 _TimedRows = Iterable[tuple[float, _Row]]
 _Summary = dict[str, Any]
 
 
-def _rows(path: Path) -> Iterator[_Row]:
-    """Read one table, importing the optional Parquet dependency only on demand."""
+def _unit_scale(number: float) -> float:
+    for scale in (1e9, 1e6, 1e3):
+        if abs(number) >= 1e8 * scale:
+            return scale
+    return 1.0
+
+
+def _rows(path: Path, lower: float | None = None, upper: float | None = None) -> Iterator[_Row]:
+    """Read one table, pushing numeric window bounds into Parquet row groups when safe."""
     if path.suffix != ".parquet":
         with path.open(encoding="utf-8-sig", newline="") as stream:
             yield from csv.DictReader(stream)
         return
 
     try:
+        import pyarrow as pa
+        import pyarrow.compute as pc
         from pyarrow.parquet import ParquetFile
     except ImportError as exc:
         raise RuntimeError("Reading OpenRCA Parquet files requires pyarrow") from exc
     with ParquetFile(path) as table:
+        schema = table.schema_arrow
+        ts_name = next((name for name in _TIME_FIELDS if name in schema.names), None)
+        if (
+            lower is not None
+            and upper is not None
+            and ts_name is not None
+            and (
+                pa.types.is_integer(schema.field(ts_name).type)
+                or pa.types.is_floating(schema.field(ts_name).type)
+            )
+        ):
+            col_index = schema.get_field_index(ts_name)
+            meta = table.metadata
+            for rg in range(table.num_row_groups):
+                col_meta = (
+                    meta.row_group(rg).column(col_index)
+                    if 0 <= col_index < meta.num_columns
+                    else None
+                )
+                stat = col_meta.statistics if col_meta and col_meta.path_in_schema == ts_name else None
+                if (
+                    stat is not None
+                    and stat.has_min_max
+                    and stat.null_count == 0
+                    and math.isfinite(float(stat.min))
+                    and math.isfinite(float(stat.max))
+                ):
+                    lo_val, hi_val = float(stat.min), float(stat.max)
+                    scale = _unit_scale(lo_val)
+                    if scale == _unit_scale(hi_val) and (lo_val >= 0 or hi_val <= 0):
+                        if hi_val / scale < lower or lo_val / scale > upper:
+                            continue
+                        rg_table = table.read_row_group(rg)
+                        scaled = pc.divide(pc.cast(rg_table[ts_name], pa.float64()), scale)
+                        mask = pc.and_(pc.greater_equal(scaled, lower), pc.less_equal(scaled, upper))
+                        filtered = rg_table.filter(mask)
+                        if filtered.num_rows:
+                            yield from filtered.to_pylist()
+                        continue
+                for batch in table.iter_batches(batch_size=8192, row_groups=[rg]):
+                    yield from batch.to_pylist()
+            return
         for batch in table.iter_batches(batch_size=8192):
             yield from batch.to_pylist()
 
@@ -63,10 +115,8 @@ def _timestamp(value: Any) -> float:
         return parsed.timestamp()
     if not math.isfinite(number):
         raise ValueError("invalid timestamp")
-    for scale in (1e9, 1e6, 1e3):
-        if abs(number) >= 1e8 * scale:
-            return number / scale
-    return number
+    scale = _unit_scale(number)
+    return number / scale if scale != 1.0 else number
 
 
 def _window(row: _Row) -> tuple[float, float]:
@@ -404,7 +454,7 @@ class OpenRCAObservationBackend:
     def _visible_rows(self, source: str, lower: float, upper: float) -> Iterator[tuple[float, _Row]]:
         """Drop missing, invalid and out-of-window timestamps before any ranking."""
         for path in self._telemetry_paths(source, lower, upper):
-            for row in _rows(path):
+            for row in _rows(path, lower, upper):
                 raw = row.get("timestamp", row.get("startTime", row.get("start_time")))
                 if raw is None:
                     raw = row.get("ts", row.get("time"))

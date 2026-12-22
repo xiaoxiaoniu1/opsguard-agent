@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=opsguard-gemma
 #SBATCH --partition=partition_1
-#SBATCH --nodelist=node4
+#SBATCH --exclude=node1,node4
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --gres=gpu:2

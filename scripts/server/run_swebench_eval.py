@@ -21,7 +21,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from agent.core import code_aci
-from scripts.server.common import GEMMA, ROOT, chat, digest, endpoint, file_hash, freeze, write
+from scripts.server.common import GEMMA, ROOT, api_key, chat, digest, file_hash, freeze, resolve_endpoint, write
 
 SIZES = {"lite": 300, "verified": 500}
 ARMS = ("mini", "opsguard")
@@ -201,7 +201,8 @@ def opsguard(issue: str, root: Path, plan: Record, *, env: Any = None) -> Predic
     def ask(history: list[dict[str, str]]) -> Record:
         nonlocal calls
         calls += 1
-        return chat(plan["endpoint"], plan["model"], history, plan["max_tokens"], 300)[0]
+        options = {"allow_external": True} if plan.get("external_api") else {}
+        return chat(plan["endpoint"], plan["model"], history, plan["max_tokens"], 300, **options)[0]
 
     def read(name: str, start: int = 1) -> str:
         if name not in initial:
@@ -256,7 +257,7 @@ def generate(arm: str, public: Record, plan: Record) -> Prediction:
             from litellm import ContextWindowExceededError
 
             config["model"]["model_kwargs"].update(api_base=plan["endpoint"], max_tokens=plan["max_tokens"],
-                api_key=os.getenv("OPSGUARD_VLLM_API_KEY") or secrets.token_urlsafe())
+                api_key=api_key() or secrets.token_urlsafe())
             config["model"]["cost_tracking"] = "ignore_errors"
             model = get_model("openai/" + plan["model"], config["model"])
             config["agent"].update(step_limit=plan["turns"], cost_limit=0)
@@ -295,9 +296,11 @@ def evaluate(
     if len(set(ids)) != len(ids) or any(not re.fullmatch(r"[\w.-]+__[\w.-]+", k) for k in ids):
         raise ValueError("bad or duplicate SWE-bench instance_id")
     out = args.output_dir
+    api_base = getattr(args, "api_base", None)
     plan = freeze(out, dict(benchmark="swebench", subset=args.subset, instance_ids=ids,
                             tasks_sha256=digest(tasks), grade_version="swebench-4.1.0",
-                            mode="scripted" if predictor else "live_llm", model=GEMMA, endpoint=endpoint(args.port),
+                            mode="scripted" if predictor else "live_llm", model=getattr(args, "model", GEMMA),
+                            endpoint=resolve_endpoint(args.port, api_base), external_api=bool(api_base),
                             turns=args.turns, max_tokens=args.max_tokens, driver=file_hash(__file__),
                             aci=file_hash(code_aci.__file__), baseline="mini-swe-agent-2.1.0"), args.resume)
     write(out / "grading_commands.json", commands(args))
@@ -320,7 +323,7 @@ def evaluate(
             patch, stats = (predictor or generate)(arm, public, plan)
             row = {k: plan[k] for k in ("manifest_id", "grade_version", "mode")}
             write(checkpoint, dict(row, **stats, variant=arm, instance_id=key, model_patch=patch,
-                                   model_name_or_path=f"{arm}-{GEMMA}", latency_s=time.monotonic()-started,
+                                   model_name_or_path=f"{arm}-{plan['model']}", latency_s=time.monotonic()-started,
                                    cost_usd=None))
         tmp = predictions.with_suffix(".tmp")
         with tmp.open("w") as stream:
@@ -413,6 +416,8 @@ def main() -> None:
     parser.add_argument("--subset", choices=SIZES, default="lite")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--port", type=int, default=os.getenv("OPSGUARD_PORT", "18101"))
+    parser.add_argument("--model", default=GEMMA)
+    parser.add_argument("--api-base", default=os.getenv("OPSGUARD_API_BASE") or None)
     parser.add_argument("--turns", type=int, default=40)
     parser.add_argument("--max-tokens", type=int, default=2048)
     parser.add_argument("--grade", choices=["singularity", "docker"])
@@ -423,7 +428,7 @@ def main() -> None:
     if min(args.turns, args.max_tokens) < 1:
         parser.error("positive budgets required")
     dataset = f"princeton-nlp/SWE-bench_{args.subset.title()}"
-    print(dataset, SIZES[args.subset], GEMMA, endpoint(args.port), ARMS, "predictions.jsonl")
+    print(dataset, SIZES[args.subset], args.model, resolve_endpoint(args.port, args.api_base), ARMS, "predictions.jsonl")
     print(json.dumps(commands(args), indent=2))
     if args.dry_run:
         print("dry-run")

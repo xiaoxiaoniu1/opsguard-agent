@@ -1,4 +1,4 @@
-"""Shared provenance and loopback-only vLLM transport for Stage 5."""
+"""Shared provenance and OpenAI-compatible transport for Stage 5."""
 from __future__ import annotations
 
 import hashlib
@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+import time
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +20,18 @@ def endpoint(port: int | str) -> str:
     if number not in _ENDPOINTS:
         raise ValueError("Expected port 18100-18110")
     return _ENDPOINTS[number]
+
+
+def resolve_endpoint(port: int | str, api_base: str | None = None) -> str:
+    if not api_base:
+        return endpoint(port)
+    if not api_base.startswith(("http://", "https://")):
+        raise ValueError("Expected an HTTP or HTTPS API base")
+    return api_base.rstrip("/")
+
+
+def api_key() -> str | None:
+    return os.getenv("OPSGUARD_API_KEY") or os.getenv("OPSGUARD_VLLM_API_KEY") or os.getenv("OPENAI_API_KEY")
 
 
 def digest(value: object) -> str:
@@ -61,22 +74,46 @@ def freeze(output: Path, plan: dict[str, Any], resume: bool) -> dict[str, Any]:
 
 def chat(
     url: str, model: str, messages: list[dict[str, str]], tokens: int, timeout: float,
+    *, allow_external: bool = False,
 ) -> tuple[dict[str, Any], int | None]:
     """Request a single JSON action. Local prices are unknown even when usage is available."""
     import httpx
 
-    if url not in _ENDPOINTS.values():
+    if url not in _ENDPOINTS.values() and not (allow_external and url.startswith(("http://", "https://"))):
         raise ValueError("Expected an OpsGuard loopback endpoint on port 18100-18110")
     headers = {}
-    if key := os.getenv("OPSGUARD_VLLM_API_KEY"):
+    if key := api_key():
         headers["Authorization"] = f"Bearer {key}"
-    response = httpx.post(url + "/chat/completions", trust_env=False, headers=headers, timeout=timeout,
-                          json={"model": model, "temperature": 0, "messages": messages, "max_tokens": tokens,
-                                "response_format": {"type": "json_object"}})
-    response.raise_for_status()
+    trust_env = allow_external and os.getenv("OPSGUARD_USE_ENV_PROXY") == "1"
+    payload = {"model": model, "temperature": 0, "messages": messages, "max_tokens": tokens,
+               "response_format": {"type": "json_object"}}
+    retries = 0
+    while True:
+        try:
+            response = httpx.post(url + "/chat/completions", trust_env=trust_env, headers=headers,
+                                  timeout=timeout, json=payload)
+        except httpx.HTTPError:
+            if retries >= 2:
+                raise
+        else:
+            if (response.status_code == 400 and "response_format" in payload
+                    and "response_format" in response.text.casefold()):
+                payload = {k: v for k, v in payload.items() if k != "response_format"}
+                continue
+            if response.status_code not in (429, 502, 503, 504) or retries >= 2:
+                response.raise_for_status()
+                break
+        retries += 1
+        time.sleep(0.25 * retries)
     data = response.json()
+    content = data["choices"][0]["message"]["content"]
     try:
-        action = json.loads(data["choices"][0]["message"]["content"])
+        action = json.loads(content)
     except (ValueError, TypeError):
-        action = None
+        action = {}
+        if isinstance(content, str) and "{" in content:
+            try:
+                action = json.loads(content[content.index("{"):content.rfind("}") + 1])
+            except ValueError:
+                pass
     return action if isinstance(action, dict) else {}, (data.get("usage") or {}).get("total_tokens")

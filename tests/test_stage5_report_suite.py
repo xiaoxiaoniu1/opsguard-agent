@@ -13,9 +13,13 @@ from test_stage1_alignment import CONTRASTIVE
 from test_stage4_evolution import cases, experiment, registry, runs
 
 from agent import config
+from agent.evolution.miner import FailurePattern, Trace
+from agent.evolution.proposer import apply_proposal
+from agent.evolution.registry import cheatsheet_prompt
+from agent.evolution.schemas import DataLeakageError, Policy
 from agent.integrations import ops_tools
 from eval import grader, multi_run, openrca_runner, report_suite as suite
-from scripts.server import gemma_matrix, run_openrca_ablation as rca, run_swebench_eval as swe
+from scripts.server import common, gemma_matrix, run_openrca_ablation as rca, run_swebench_eval as swe
 from scripts.server.common import ROOT, file_hash, freeze, write
 
 
@@ -339,3 +343,284 @@ def test_openrca_actual_prompt_tools_and_fixed_budget(tmp_path, monkeypatch, var
     attempts = 1 if variant in ("B0", "B1") else 2
     assert len(ctx.observations) == attempts and reply["num_turns"] == attempts * 2
     assert reply["total_tokens"] == attempts * 13 and not reply["cost_known"]
+
+
+def test_external_endpoint_transport_and_compatibility(monkeypatch):
+    import httpx
+
+    url = "https://provider.invalid/v1"
+    assert common.resolve_endpoint("18110", "") == common.endpoint(18110)
+    assert common.resolve_endpoint(8000, url + "//") == url
+    with pytest.raises(ValueError):
+        common.resolve_endpoint(8000)
+    with pytest.raises(ValueError):
+        common.resolve_endpoint(18100, "file:///tmp")
+    with pytest.raises(ValueError, match="loopback"):
+        common.chat(url, "model", [], 100, 3)
+
+    calls = []
+    delays = []
+    responses = iter([None, 503, 400, 200, 200, 200])
+
+    def post(path, **kwargs):
+        calls.append((path, kwargs))
+        status = next(responses)
+        if status is None:
+            raise httpx.ConnectError("interrupted")
+        data = {"choices": [{"message": {"content": '```json\n{"a":{"b":1}}\n```'}}], "usage": {"total_tokens": 9}}
+        if status == 400:
+            data = {"error": "unsupported response_format"}
+        return httpx.Response(status, json=data, request=httpx.Request("POST", path))
+
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(common.time, "sleep", delays.append)
+    monkeypatch.delenv("OPSGUARD_USE_ENV_PROXY", raising=False)
+    keys = ("OPSGUARD_API_KEY", "OPSGUARD_VLLM_API_KEY", "OPENAI_API_KEY")
+    for name in keys:
+        monkeypatch.setenv(name, os.urandom(16).hex())
+    assert common.chat(url, "other", [], 100, 3, allow_external=True) == ({"a": {"b": 1}}, 9)
+    assert len(delays) == 2 and all(path == url + "/chat/completions" for path, _ in calls)
+    assert ["response_format" in req["json"] for _, req in calls] == [True, True, True, False]
+    assert not any(req["trust_env"] for _, req in calls)
+    assert calls[-1][1]["headers"]["Authorization"].split()[-1] == os.getenv(keys[0])
+    monkeypatch.setenv("OPSGUARD_USE_ENV_PROXY", "1")
+    monkeypatch.delenv(keys[0])
+    common.chat(url, "other", [], 100, 3, allow_external=True)
+    assert calls[-1][1]["trust_env"] and calls[-1][1]["headers"]["Authorization"].split()[-1] == os.getenv(keys[1])
+    monkeypatch.delenv(keys[1])
+    common.chat(common.endpoint(18100), "other", [], 100, 3)
+    assert not calls[-1][1]["trust_env"] and calls[-1][1]["headers"]["Authorization"].split()[-1] == os.getenv(keys[2])
+
+
+@pytest.mark.parametrize("status,attempts", [(429, 3), (502, 3), (504, 3), (400, 2), (401, 1)])
+def test_external_retry_limits(monkeypatch, status, attempts):
+    import httpx
+
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(kwargs)
+        return httpx.Response(status, text="response_format", request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(common.time, "sleep", lambda delay: None)
+    with pytest.raises(httpx.HTTPStatusError):
+        common.chat("http://provider.invalid/v1", "model", [], 100, 3, allow_external=True)
+    assert len(calls) == attempts
+
+
+@pytest.mark.parametrize("driver", ["run_swebench_eval.py", "run_openrca_ablation.py", "gemma_matrix.py"])
+def test_external_dry_runs(driver):
+    args = [sys.executable, ROOT / "scripts/server" / driver, "--dry-run", "--model", "other-model"]
+    url = "https://provider.invalid/v1"
+    result = command([*args, "--api-base", url + "/"], OPSGUARD_PORT="8000")
+    assert result.returncode == 0 and "other-model" in result.stdout and url in result.stdout
+    assert command(args, OPSGUARD_PORT="8000", OPSGUARD_API_BASE="").returncode != 0
+
+
+def test_swebench_external_model_in_plan_call_and_predictions(tmp_path, monkeypatch):
+    url = "https://provider.invalid/v1"
+    args = SimpleNamespace(subset="lite", output_dir=tmp_path / "out", port=8000, model="other",
+                           api_base=url + "/", turns=2, max_tokens=32, resume=False)
+    calls = []
+
+    def fake(endpoint, model, messages, tokens, timeout, *, allow_external):
+        calls.append((endpoint, model, allow_external))
+        return {"action": "submit"}, None
+
+    def predict(arm, public, plan):
+        return swe.opsguard(public["problem_statement"], tmp_path, plan)
+
+    monkeypatch.setattr(swe, "chat", fake)
+    swe.evaluate(args, [dict(instance_id="repo__task", problem_statement="fix")], predictor=predict)
+    assert calls == [(url, "other", True)] * 2
+    assert read(args.output_dir / "opsguard/predictions.jsonl")["model_name_or_path"] == "opsguard-other"
+
+
+def test_gemma_model_override_is_staged(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    lines(tmp_path / "tasks.jsonl", *[dict(instance_id=f"x{i}", repo="repo") for i in range(129)])
+    model = "org/model"
+    url = "https://provider.invalid/v1"
+    seen = []
+
+    def inspect(directory, ids, cmd, identity, *args):
+        submission = Path(cmd[cmd.index("--submission-dir") + 1])
+        assert submission.is_relative_to(out)
+        assert os.getenv("MODEL_PROXY_URL") == url
+        paths = [submission / "agent.yaml"]
+        if identity["variant"] == "C5":
+            paths.append(submission / "sub_agents/code_analyzer.yaml")
+        for path in paths:
+            assert f"model: {json.dumps(model)}" in path.read_text()
+        seen.append(submission)
+
+    monkeypatch.setattr(sys, "argv", ["gemma_matrix", "--data-root", str(tmp_path), "--output-dir", str(out),
+                                     "--model", model, "--api-base", url])
+    monkeypatch.setattr(gemma_matrix, "run_cell", inspect)
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    gemma_matrix.main(evaluator=inspect)
+    assert len(seen) == 10 and not any(path.exists() for path in seen)
+    assert read(out / "manifest.json")["model"] == model
+
+
+@pytest.mark.parametrize("instruction,count", [
+    ("diagnose", None), ("12 failures", None), ("a single system failure", 1), ("ONE recorded failure", 1),
+    ("a failure", 1), ("two system failures", 2), ("2 recorded failures", 2),
+    ("Three failures", 3), ("3 system failures", 3),
+])
+def test_openrca_public_fault_count(instruction, count):
+    assert rca.parse_question_contract(instruction) == count
+
+
+def test_openrca_canonical_candidates_and_utc8_summary():
+    action = {"candidates": [[
+        dict(component="node-6.productcatalogservice2-0", reason=" Container  cpu LOAD ", datetime="2021-03-24T12:36:00"),
+        dict(component="node-5.adservice-0", reason="NODE cpu spike", datetime="2021-03-24 12:36"),
+    ], [dict(component="Frontend2-0"), dict(component="adservice-0"), dict(component="NODE-2")]]}
+    result, error = rca.normalize_and_validate_candidates(action, "Market", 2)
+    assert error is None and result["candidates"][0] == [
+        dict(component="productcatalogservice", reason="container CPU load", datetime="2021-03-24 12:36:00"),
+        dict(component="node-5", reason="node CPU spike", datetime="2021-03-24 12:36:00"),
+    ]
+    assert [row["component"] for row in result["candidates"][1]] == ["frontend", "adservice", "node-2"]
+    assert action["candidates"][0][0]["component"].startswith("node-6.")
+    for system, component, reason in (("Bank", "Mysql02", "high disk I/O read usage"),
+                                      ("Telecom", "db_013", "CPU fault")):
+        flat = {"candidates": [dict(component=component.swapcase(), reason=reason.lower())]}
+        assert rca.normalize_and_validate_candidates(flat, system, 1) == (
+            {"candidates": [[dict(component=component, reason=reason)]]}, None)
+    times = {k: 1_600_000_000 for k in ("first_anomaly_ts", "onset_ts", "in_window_changepoint_ts",
+                                        "peak_ts", "extreme_ts", "timestamp", "t_start", "normal_start", "t_end")}
+    source = {"structured_summary": {"ranking": [times] * 8, "component_anomalies": [times]}}
+    view = json.loads(rca._observation_prompt(source))["structured_summary"]
+    assert all(view["component_anomalies"][0][f"{k}_utc8"] == "2020-09-13 20:26:40" for k in times)
+    assert len(source["structured_summary"]["ranking"]) == 8
+
+
+def test_openrca_retry_and_second_attempt_audit(monkeypatch):
+    question = {"dataset": "Market/cloudbed-1", "instruction": "two recorded failures"}
+    fault = {"component": "node-6.frontend2-0", "reason": "container cpu LOAD"}
+    node = {"component": "node-5.adservice-0", "reason": "NODE CPU SPIKE"}
+    actions = iter([[fault], [[fault, node]], [[fault, dict(node, reason="bad")]], [[fault, node]]])
+    calls = []
+
+    def fake(endpoint, model, messages, tokens, timeout, *, allow_external):
+        assert allow_external
+        calls.append(messages)
+        return {"candidates": next(actions)}, 5
+
+    monkeypatch.setattr(rca, "chat", fake)
+    plan = dict(turns=2, max_tokens=64, endpoint="https://provider.invalid", external_api=True, model="m")
+    ctx = SimpleNamespace(remaining_seconds=lambda: 10)
+    reply = asyncio.run(rca.predict(question, ctx, plan=plan, variant="B3", policy=Policy({})))
+    assert "expected_simultaneous_faults" not in question
+    assert json.loads(calls[0][1]["content"])["expected_simultaneous_faults"] == 2
+    assert "Independent Causal & Onset Audit" in calls[2][-1]["content"]
+    for messages in calls[1::2]:
+        error = json.loads(messages[-2]["content"])["validation_error"]
+        assert "2" in error and "POSSIBLE ROOT CAUSE REASONS" in error
+    assert reply["total_tokens"] == 20 and reply["structured"]["candidates"] == [[
+        dict(component="frontend", reason="container CPU load"), dict(component="node-5", reason="node CPU spike")]]
+
+
+@pytest.mark.parametrize("instruction,turns,second,used", [
+    ("diagnose", 3, {}, 1), ("two failures", 1, {}, 1), ("two failures", 2, {}, 2),
+    ("two failures", 4, {"candidates": [{"component": "tomcat02"}]}, 2),
+])
+def test_openrca_guard_budget_and_fallback(monkeypatch, instruction, turns, second, used):
+    actions = iter([{"candidates": [{"component": "tomcat02"}]}, second])
+    monkeypatch.setattr(rca, "chat", lambda *args: (next(actions), 1))
+    ctx = SimpleNamespace(remaining_seconds=lambda: 10)
+    plan = dict(turns=turns, max_tokens=64, endpoint="offline", model="m")
+    reply = asyncio.run(rca.predict(dict(dataset="Bank", instruction=instruction), ctx,
+                                    plan=plan, variant="B0", policy=None))
+    assert reply["num_turns"] == used and reply["structured"] == {"candidates": [[{"component": "Tomcat02"}]]}
+
+
+def test_openrca_teacher_dev_only_retrieval_and_safe_fallback(registry, monkeypatch):
+    parent = registry.current()
+    traces = tuple(Trace("dev_50", f"run-{i}", str(i), "UNBACKED_GUESS", "Market/cloudbed-1", ("metrics",), ())
+                   for i in range(2))
+    pattern = FailurePattern("UNBACKED_GUESS", traces, (None, None))
+    dev = {t.task_id: {"alert": {"instruction": "Check downstream traces", "scoring_points": "hidden answer"},
+                       "snapshot": {"private": "hidden snapshot"}} for t in traces}
+    calls = []
+    advice = dict(recommended_observations=["Check leaf_error_count in traces"], pitfall_to_avoid="Avoid caller bias",
+                  applicability_boundary="Only for completed calls")
+    responses = iter([advice, {}, dict(advice, pitfall_to_avoid="curl"), dict(advice, pitfall_to_avoid=ops_tools.OBSERVE_TOOL)])
+
+    def fake(endpoint, model, messages, tokens, timeout, **options):
+        calls.append((endpoint, model, messages, options))
+        return next(responses), None
+
+    monkeypatch.setattr(rca, "chat", fake)
+    scripted = rca._proposals([pattern], parent, dev, {"mode": "scripted"})
+    assert not calls
+    edit, card = scripted
+    assert edit.target_skill == "dependency-error" and len(edit.diff_or_entry.after.splitlines()) <= 12
+    policy = apply_proposal(apply_proposal(parent.policy, edit), card)
+    assert policy.skills["dependency-error/SKILL.md"].startswith(parent.policy.skills["dependency-error/SKILL.md"])
+    for dataset in ("Bank", "Market/cloudbed-1", "Telecom"):
+        prompt = cheatsheet_prompt(policy, {"dataset": dataset, "instruction": "diagnose"})
+        assert "causal_suspects" in prompt and "onset_ts_utc8" in prompt and "node-X" in prompt
+        assert ops_tools.OBSERVE_TOOL not in prompt and "hidden" not in prompt
+    args = SimpleNamespace(model="student", port=18100, proposer_model="teacher",
+                           proposer_api_base="https://teacher.invalid/v1/")
+    plan = dict(rca._model_plan(args), mode="live_llm")
+    _, generated = rca._proposals([pattern], parent, dev, plan)
+    endpoint, model, messages, options = calls[0]
+    assert (endpoint, model, options) == ("https://teacher.invalid/v1", "teacher", {"allow_external": True})
+    assert "hidden" not in str(messages) and "run-0" not in str(messages)
+    assert json.loads(messages[1]["content"])["symptoms"][0]["missing_sources"] == ["logs", "traces"]
+    assert "leaf_error_count" in cheatsheet_prompt(apply_proposal(parent.policy, generated), {"dataset": "Bank"})
+    for _ in range(3):
+        assert rca._proposals([pattern], parent, dev, plan) == scripted
+    bad = Trace("val_35", "run-x", "0", "UNBACKED_GUESS", "Bank", (), ())
+    with pytest.raises(DataLeakageError):
+        rca._proposals([FailurePattern(pattern.failure_class, (bad, *traces), ())], parent, dev, plan)
+    assert len(calls) == 4
+
+
+def test_openrca_fallback_cards_compose_for_different_failures(registry):
+    parent = registry.current()
+    dev = {k: {"alert": {"instruction": "diagnose", "dataset": "Bank"}} for k in ("x", "y", "z")}
+    patterns = []
+    for failure, task in zip(("UNBACKED_GUESS", "WRONG_SERVICE_OR_KIND", "SCHEMA_OR_DEGRADED"), dev):
+        trace = Trace("dev_50", task, task, failure, "Bank", ("metrics",), ())
+        contrast = Trace("dev_50", "pass", "other", "PASSED", "Bank", ("traces",), ())
+        patterns.append(FailurePattern(failure, (trace,), (contrast,)))
+    policy = parent.policy
+    for proposal in rca._proposals(patterns, parent, dev):
+        policy = apply_proposal(policy, proposal)
+    assert len(policy.entries) == 3
+    prompt = cheatsheet_prompt(policy, {"dataset": "Bank"})
+    assert all(field in prompt for field in ("causal_suspects", "onset_ts_utc8", "node-X", "simultaneous"))
+
+
+def test_openrca_teacher_endpoint_defaults_and_local_override(registry, monkeypatch):
+    args = SimpleNamespace(model="student", port=18100)
+    assert rca._model_plan(args) == {"model": "student", "endpoint": common.endpoint(18100)}
+    args.api_base = "https://provider.invalid/v1/"
+    traces = tuple(Trace("dev_50", k, k, "UNBACKED_GUESS", "Bank", (), ()) for k in ("x", "y"))
+    pattern = FailurePattern("UNBACKED_GUESS", traces, (None, None))
+    dev = {t.task_id: {"alert": {"instruction": "diagnose"}} for t in traces}
+    calls = []
+
+    def offline(endpoint, model, messages, tokens, timeout, **kwargs):
+        calls.append((endpoint, model, kwargs))
+        raise ConnectionError
+
+    monkeypatch.setattr(rca, "chat", offline)
+    parent = registry.current()
+    expected = rca._proposals([pattern], parent, dev)
+    for port in (None, 18102):
+        args.proposer_port = port
+        plan = dict(rca._model_plan(args), mode="live_llm")
+        assert rca._proposals([pattern], parent, dev, plan) == expected
+    assert calls == [("https://provider.invalid/v1", "student", {"allow_external": True}),
+                     (common.endpoint(18102), "student", {})]
+    args.proposer_port = 8000
+    with pytest.raises(ValueError):
+        rca._model_plan(args)

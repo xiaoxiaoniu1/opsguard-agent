@@ -18,7 +18,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.server.common import GEMMA, digest, endpoint, file_hash, freeze, write
+from scripts.server.common import GEMMA, api_key, digest, file_hash, freeze, resolve_endpoint, write
 
 ARMS = {"C0": "C0", "C1": "C1", "C2": "v5", "C4": "v6", "C5": "v7"}
 SIZES = {"train_30": 30, "holdout_99": 99}
@@ -136,21 +136,27 @@ def main(*, evaluator: Callable[..., object] | None = None) -> None:
     parser.add_argument("--data-root", type=Path, default=Path("data/gemma4"))
     parser.add_argument("--output-dir", type=Path, default=Path("runs/gemma4"))
     parser.add_argument("--concurrency", type=int, default=1)
+    parser.add_argument("--model", default=GEMMA)
+    parser.add_argument("--api-base", default=os.getenv("OPSGUARD_API_BASE") or None)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if args.concurrency < 1:
         parser.error("positive concurrency required")
     out, assets = args.output_dir, args.assets
-    url = endpoint(os.getenv("OPSGUARD_PORT", "18101"))
+    model = getattr(args, "model", GEMMA)
+    api_base = getattr(args, "api_base", None)
+    url = resolve_endpoint(os.getenv("OPSGUARD_PORT", "18101"), api_base)
     tasks = args.data_root / "tasks.jsonl"
     cmd = ["swegemma", "eval", "--sandbox", "subprocess", "--tasks", str(tasks), "--snapshots-dir",
            str(args.data_root / "snapshots"), "--concurrency", str(args.concurrency)]
     analyzer = assets / "eval/analyze_results.py"
     if args.dry_run:
-        print("dry-run", url, *cmd, SIZES, ARMS, analyzer)
+        print("dry-run", model, url, *cmd, SIZES, ARMS, analyzer)
         return
     os.environ.update(MODEL_PROXY_URL=url, PYTHONDONTWRITEBYTECODE="1")
+    if key := api_key():
+        os.environ["MODEL_PROXY_API_KEY"] = key
     if evaluator is None and version("swegemma") != "0.2.11":
         raise ValueError("install the synced swegemma 0.2.11 wheel")
     rows = [json.loads(line) for line in tasks.read_text().splitlines() if line.strip()]
@@ -160,21 +166,28 @@ def main(*, evaluator: Callable[..., object] | None = None) -> None:
     hashes = {str(p.relative_to(assets)): file_hash(p) for v in ("C0", "v5", "v6", "v7")
               for p in (assets / v).rglob("*") if p.is_file()}
     manifest = freeze(out, dict(benchmark="gemma4", mode="scripted" if evaluator else "live_llm",
-                                model=GEMMA, endpoint=url, splits=splits,
+                                model=model, endpoint=url, external_api=bool(api_base), splits=splits,
                                 grade_version="swegemma-0.2.11", tasks_sha256=file_hash(tasks),
                                 submissions=digest(hashes), analyzer=file_hash(analyzer), driver=file_hash(__file__)),
                       args.resume)
     for split, ids in splits.items():
         (out / f"{split}.txt").write_text("\n".join(ids) + "\n")
     with TemporaryDirectory(dir=out) as temp:
-        c1 = Path(temp) / "C1"
-        shutil.copytree(assets / "C0", c1)
+        submissions = {arm: assets / name for arm, name in ARMS.items()}
+        submissions["C1"] = shutil.copytree(assets / "C0", Path(temp) / "C1")
         for name in ("eval_config.yaml", "configs/sampling.yaml"):
-            shutil.copy2(assets / "v5" / name, c1 / name)
+            shutil.copy2(assets / "v5" / name, submissions["C1"] / name)
+        if model != GEMMA:
+            # swegemma reads model IDs from the submission, including v7's sub-agent.
+            for arm, submission in submissions.items():
+                if arm != "C1":
+                    submission = submissions[arm] = shutil.copytree(submission, Path(temp) / arm)
+                for path in [submission / "agent.yaml", *submission.glob("sub_agents/*.yaml")]:
+                    path.write_text(re.sub(r"(?m)^model: .+$", lambda _: "model: " + json.dumps(model),
+                                           path.read_text()))
         for split, ids in splits.items():
             paths = []
-            for arm, name in ARMS.items():
-                submission = c1 if arm == "C1" else assets / name
+            for arm, submission in submissions.items():
                 paths.append(out / arm / split)
                 identity = {k: manifest[k] for k in ("manifest_id", "mode", "grade_version")}
                 run_cell(paths[-1], ids, [*cmd, "--submission-dir", str(submission), *budget(submission)],

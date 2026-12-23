@@ -23,7 +23,7 @@ import time
 from typing import Any, BinaryIO, NamedTuple
 
 from agent.core.run_context import RunContext, redact
-from agent.integrations.openrca_adapter import OpenRCAObservationBackend, load_tasks
+from agent.integrations.openrca_adapter import OpenRCAObservationBackend, component_tokens, load_tasks
 from eval.aggregate import canonical_digest, is_finite_nonnegative
 
 _SIZES = {"dev_50": 50, "val_35": 35, "test_250": 250}
@@ -333,11 +333,11 @@ def _observed_components(observations: Iterable[dict[str, Any]]) -> set[str]:
         if result.get("status") not in ("success", "completed"):
             continue
         summary = result.get("structured_summary", {})
-        for group in ("ranking", "examples", "spans"):
+        for group in ("ranking", "component_anomalies", "examples", "spans", "causal_suspects"):
             for item in summary.get(group, []):
-                for field in ("component", "upstream", "downstream"):
+                for field in ("component", "canonical_component", "upstream", "downstream"):
                     if name := item.get(field):
-                        components.update([name, *name.split(".")])
+                        components.update(component_tokens(name))
     return components
 
 

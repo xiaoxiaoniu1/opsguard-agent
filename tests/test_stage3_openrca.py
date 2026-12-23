@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from agent.core.run_context import RunContext
-from agent.integrations import ops_tools
+from agent.integrations import openrca_adapter, ops_tools
 from agent.integrations.openrca_adapter import OpenRCAObservationBackend, load_tasks
 from eval import aggregate, multi_run, openrca_runner, report_suite
 from eval.openrca_runner import _predict, make_splits, run_tasks, score_task, summarize
@@ -136,6 +136,154 @@ def test_only_in_window_logs_and_completed_spans(cascade):
     assert (spans[0]["upstream"], spans[0]["downstream"]) == ("order-service", "db-service")
     assert "future" not in json.dumps(ctx.observations)
     assert observe(ctx, "deploys")["status"] == "denied"
+
+
+def test_market_replica_is_addressable_and_backs_bare_service(tmp_path):
+    raw = "node-6.productcatalogservice2-0"
+    service = "productcatalogservice"
+    table(tmp_path / "Market/tasks.csv", ["t_start", "t_end", "component"], [100, 130, service])
+    table(tmp_path / "Market/metrics.csv", ["timestamp", "cmdb_id", "kpi_name", "value"],
+          [105, raw, "cpu", 90], [105, "node-1.adservice-0", "cpu", 60])
+    ctx = context(tmp_path, profiles=False)
+    result = observe(ctx, "metrics", service)
+    assert result["status"] == "success"
+    assert result["structured_summary"]["ranking"] == [{"component": raw, "metric": "cpu", "fault_peak": 90}]
+    task, = load_tasks(tmp_path)
+    assert score_task(task, {"component": service}, observations=ctx.observations)["evidence_backed"]
+    assert not score_task(task, {"component": "adservice"}, observations=ctx.observations)["evidence_backed"]
+    assert openrca_adapter.component_tokens(raw) == {raw, "node-6", "productcatalogservice2-0", service}
+    assert openrca_adapter.canonical_component(raw) == service
+    assert openrca_adapter.canonical_component("node-1.adservice-0") == "adservice"
+    for name in ("node-5", "NODE-5", "db-service", "order-service", "os_001", "db_001",
+                 "docker_001", "Tomcat01", "Mysql01"):
+        assert openrca_adapter.canonical_component(name) == name
+        assert openrca_adapter.component_tokens(name) == {name}
+
+
+def test_profiles_suppress_noise_and_drift_but_preserve_drops(cascade):
+    table(cascade / "Bank/metrics.csv", ["timestamp", "service", "metric", "value"],
+          *[(t, "host", metric, value)
+            for metric, values in [
+                ("jitter", [45.525, 45.535, 45.525, 45.535, 45.56, 45.53]),
+                ("flat", [27797] * 4 + [27805, 27805]),
+                ("counter", [10, 12, 14, 16, 25, 35]),
+                ("decreasing", [16, 14, 12, 10, 1, 0]),
+                ("oscillating", [10, 16, 12, 14, 25, 25]),
+                ("success", [99, 101, 99, 101, 101, 60]),
+            ]
+            for t, value in reversed(list(zip([80, 85, 90, 95, 100, 120], values)))],
+          [130, "host", "success", 60])
+    ranking = observe(context(cascade), "metrics")["structured_summary"]["ranking"]
+    profiles = {p["metric"]: p for p in ranking}
+    assert profiles["jitter"]["normal_std"] == pytest.approx(0.005)
+    assert profiles["jitter"]["peak_zscore"] > 5
+    assert profiles["flat"]["normal_std"] == 0
+    for name in ("jitter", "flat", "decreasing"):
+        assert profiles[name]["first_anomaly_ts"] is None
+    assert profiles["counter"]["first_anomaly_ts"] == 120
+    assert ranking[0]["metric"] == "oscillating" and ranking[0]["first_anomaly_ts"] == 100
+    drop = profiles["success"]
+    assert (drop["fault_peak"], drop["peak_ts"], drop["peak_zscore"]) == (101, 100, 1)
+    assert (drop["fault_min"], drop["extreme_ts"], drop["direction"]) == (60, 120, "drop")
+    assert drop["first_anomaly_ts"] == 120 and drop["effective_zscore"] == 20
+
+
+def test_component_anomalies_cover_replicas_and_metrics_beyond_top_eight(tmp_path):
+    table(tmp_path / "Market/tasks.csv", ["t_start", "t_end"], [100, 130])
+    table(tmp_path / "Market/metrics.csv", ["timestamp", "service", "metric", "value"],
+          *[(t, "noisy", f"cpu{i}", value) for i in range(8)
+            for t, value in [(90, 9), (95, 11), (100, 16)]],
+          [90, "node-1.frontend-0", "cpu", 10], [95, "node-1.frontend-0", "cpu", 10],
+          [105, "node-1.frontend-0", "cpu", 12],
+          [90, "node-2.frontend2-0", "success", 100], [95, "node-2.frontend2-0", "success", 100],
+          [110, "node-2.frontend2-0", "success", 50], [115, "node-2.frontend2-0", "success", 20])
+    ctx = context(tmp_path)
+    summary = observe(ctx, "metrics")["structured_summary"]
+    assert [p["component"] for p in summary["ranking"]] == ["noisy"] * 8
+    frontend, noisy = summary["component_anomalies"]
+    assert frontend == {
+        "component": "node-2.frontend2-0", "canonical_component": "frontend",
+        "top_metric": "success", "onset_ts": 105, "peak_ts": 115, "direction": "drop",
+        "fault_extreme": 20, "normal_mean": 100, "effective_zscore": 40, "anomalous_metric_count": 2,
+    }
+    assert noisy["anomalous_metric_count"] == 8
+    task = {"component": "frontend"}
+    assert score_task(task, task, observations=ctx.observations)["evidence_backed"]
+
+
+def test_midnight_changepoint_requires_profiles_and_enough_in_window_samples(tmp_path):
+    start = 1614787200
+    table(tmp_path / "Telecom/tasks.csv", ["t_start", "t_end"], [start, start + 600])
+    table(tmp_path / "Telecom/metrics.csv", ["startTime", "serviceName", "avg_time"],
+          *[(start + 60 * i, "z", 10 if i < 5 else 40) for i in reversed(range(10))],
+          [start, "a", 1], [start + 660, "z", 999])
+    summary = observe(context(tmp_path), "metrics")["structured_summary"]
+    change, single = summary["ranking"]
+    assert change["component"] == "z" and change["normal_count"] == 0
+    assert change["first_anomaly_ts"] is change["effective_zscore"] is None
+    assert change["in_window_changepoint_ts"] == change["peak_ts"] == start + 300
+    assert single["in_window_changepoint_ts"] is None
+    assert summary["component_anomalies"][0]["onset_ts"] == start + 300
+    plain = observe(context(tmp_path, profiles=False), "metrics")["structured_summary"]
+    assert "component_anomalies" not in plain
+    assert [p["component"] for p in plain["ranking"]] == ["a", "z"]
+
+
+def test_causal_suspects_rank_leaf_errors_before_longer_callers(cascade):
+    table(cascade / "Bank/trace/trace_span.csv",
+          ["timestamp", "cmdb_id", "trace_id", "span_id", "parent_id", "duration_ms", "status_code"],
+          [101, "db-service", "a", "s", "p", 3000, 500],
+          [100, "order-service", "a", "p", "", 4500, 500],
+          [110, "db-service", "b", "s", "p", 500, 200],
+          [109, "cache", "b", "p", "", 2000, 200],
+          [129, "late", "a", "late", "s", 2000, 500])
+    ctx = context(cascade)
+    summary = observe(ctx, "traces")["structured_summary"]
+    assert summary["spans"][0]["downstream"] == "order-service"
+    db, order, cache = summary["causal_suspects"]
+    assert db == {
+        "component": "db-service", "canonical_component": "db-service", "leaf_error_count": 1,
+        "error_count": 1, "max_exclusive_ms": 3000, "max_total_ms": 3000,
+        "first_anomaly_ts": 101, "upstream_callers": ["cache", "order-service"],
+    }
+    assert order["leaf_error_count"] == 0 and order["error_count"] == 1
+    assert order["max_total_ms"] == 4500 and order["max_exclusive_ms"] == 1500
+    assert cache["max_exclusive_ms"] == 1500 and cache["first_anomaly_ts"] == 109
+    filtered = observe(ctx, "traces", "order-service")["structured_summary"]
+    assert filtered["causal_suspects"] == [order]
+
+
+def test_exclusive_latency_uses_children_outside_top_spans_and_query(cascade):
+    table(cascade / "Bank/trace/trace_span.csv",
+          ["timestamp", "cmdb_id", "trace_id", "span_id", "parent_id", "duration_ms", "operation"],
+          *[row for i in reversed(range(8)) for row in [
+              (100 + 3 * i, "order-service", i, "p", "", 4000, "checkout"),
+              (101 + 3 * i, "db-service", i, "s", "p", 3000 if i else 2500, "select"),
+          ]])
+    ctx = context(cascade)
+    summary = observe(ctx, "traces")["structured_summary"]
+    assert [span["downstream"] for span in summary["spans"]] == ["order-service"] * 8
+    db, order = summary["causal_suspects"]
+    assert db["component"] == "db-service" and db["first_anomaly_ts"] == 104
+    assert order["max_exclusive_ms"] == 1500 and order["first_anomaly_ts"] == 100
+    task = {"component": "db-service"}
+    assert score_task(task, task, observations=ctx.observations)["evidence_backed"]
+    filtered = observe(ctx, "traces", query="checkout")["structured_summary"]
+    assert filtered["causal_suspects"] == [order]
+
+
+def test_log_templates_keep_earliest_example_and_other_components(cascade):
+    table(cascade / "Bank/log/log_service.csv", ["timestamp", "cmdb_id", "message"],
+          *[(100 + i, "api", f"error  peer 10.0.0.{i} id=0x{255 + i:x} retry {i}") for i in reversed(range(12))],
+          [112, "api", "error peer 127.0.0.1 id=0xabc retry 13"],
+          [120, "db", "fatal connection failure"],
+          [121, "db", "error peer 127.0.0.1 id=0xabc retry 14"])
+    examples = observe(context(cascade), "logs")["structured_summary"]["examples"]
+    assert examples[0] == {"timestamp": 100, "component": "api", "repeat_count": 13,
+                           "message": "error  peer 10.0.0.0 id=0xff retry 0"}
+    assert [log["message"] for log in examples[1:]] == [
+        "fatal connection failure", "error peer 127.0.0.1 id=0xabc retry 14",
+    ]
 
 
 def test_trace_parent_must_finish_in_same_trace_before_query_cutoff(cascade):

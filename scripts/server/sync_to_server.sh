@@ -34,7 +34,7 @@ sync_files() {
 # Only the immutable submissions, analyzer, split IDs (if present) and wheels.
 sync_files "" --exclude=/gemma4/ "$root/"
 sync_files /gemma4/C0 "$archive/03-我的四次提交/02-教学单角色/submission/"
-for version in v5-单角色预算修正 v6-自研工具 v7-双角色v2; do
+for version in v5-单角色预算修正 v6-自研工具 v7-双角色v2 v8-零税精炼单角色; do
     sync_files "/gemma4/${version:0:2}" "$exp/$version/submission/"
 done
 sync_files /gemma4/eval "$exp/eval/analyze_results.py"

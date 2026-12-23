@@ -12,6 +12,7 @@ from collections.abc import Hashable, Iterable, Iterator, Mapping
 import csv
 from datetime import datetime, timedelta, timezone
 import heapq
+from itertools import pairwise
 import json
 import math
 from pathlib import Path
@@ -28,6 +29,8 @@ _COMPONENT_FIELDS = (
 )
 _WIDE_METRICS = ("rr", "sr", "cnt", "count", "mrt", "avg_time", "num", "succee_num", "succee_rate")
 _LOG_ERROR = re.compile(r"error|fail|exception|timeout|exhaust|fatal", re.I)
+_LOG_VALUE = re.compile(r"\b(?:0x[\da-f]+|[\da-f]{6,})\b|(?:\d{1,3}\.){3}\d{1,3}|\d+(?:\.\d+)?", re.I)
+_REPLICA = re.compile(r"([A-Za-z]{3,})2?-\d+")
 _TIME_FIELDS = ("timestamp", "startTime", "start_time", "ts", "time")
 
 _Row = dict[str, Any]
@@ -211,9 +214,26 @@ def _component(row: _Row) -> str:
     return ""
 
 
+def _replica_services(parts: list[str]) -> Iterator[str]:
+    for part in parts:
+        match = _REPLICA.fullmatch(part)
+        if match and match[1].casefold() != "node":
+            yield match[1]
+
+
+def canonical_component(raw: str) -> str:
+    """Group Market replicas by service while preserving standalone node IDs."""
+    return next(_replica_services(raw.split(".")), raw)
+
+
+def component_tokens(raw: str) -> set[str]:
+    """Expose the same node, pod and service aliases for queries and evidence."""
+    parts = [part for part in raw.split(".") if part]
+    return {raw, *parts, *_replica_services(parts)}
+
+
 def _matches(target: str, component: str) -> bool:
-    """Market's node-1.adservice-0 is also addressable by node or pod."""
-    return not target or target == component or target in component.split(".")
+    return not target or target in component_tokens(component)
 
 
 def _metrics(row: _Row) -> Iterator[tuple[str, Any]]:
@@ -230,26 +250,40 @@ def _metrics(row: _Row) -> Iterator[tuple[str, Any]]:
 def _profile(
     component: str, metric: str, baseline: list[float], series: list[tuple[float, float]]
 ) -> _Row:
-    """Compute one Fault-Free Profile with population std and nearest-rank P95.
-
-    A flat baseline can establish a change but cannot define a Z score.
-    Both rises and falls qualify for the first deviation beyond three std.
-    """
-    peak = max(value for _, value in series)
+    """Keep the signed peak Z score separate from bidirectional anomaly strength."""
+    ordered = sorted(series, key=lambda sample: sample[0])
+    peak_ts, peak = max(ordered, key=lambda sample: sample[1])
+    minimum = min(value for _, value in ordered)
+    extreme_ts, extreme = peak_ts, peak
     mean = std = p95 = zscore = first = None
+    effective = changepoint = None
     if baseline:
-        baseline.sort()
         mean = statistics.mean(baseline)
         std = statistics.pstdev(baseline)
-        p95 = baseline[math.ceil(0.95 * len(baseline)) - 1]
+        p95 = sorted(baseline)[math.ceil(0.95 * len(baseline)) - 1]
         if std:
             deviation = (peak - mean) / std
             zscore = deviation if math.isfinite(deviation) else None
+        # max keeps the earliest sample on ties in the chronological series.
+        extreme_ts, extreme = max(ordered, key=lambda sample: abs(sample[1] - mean))
+        strength = abs(extreme - mean) / max(std, abs(mean) * 0.02, 1e-3)
+        effective = round(strength, 3) if math.isfinite(strength) else None
         if len(baseline) >= 2:
-            first = min(
-                (timestamp for timestamp, value in series if abs(value - mean) > 3 * std),
-                default=None,
-            )
+            reference = mean
+            threshold = max(3 * std, abs(mean) * 0.01, 1e-6)
+            if len(baseline) >= 4 and baseline[-1] != baseline[0] and (
+                all(b >= a for a, b in pairwise(baseline)) or all(b <= a for a, b in pairwise(baseline))
+            ):
+                reference = baseline[-1]
+                threshold = max(threshold, 2 * abs(reference - baseline[0]))
+            first = next((ts for ts, value in ordered if abs(value - reference) > threshold), None)
+    elif len(ordered) >= 6:
+        # A midnight partition may have no history. Keep this estimate distinct from a baseline onset.
+        k = max(3, len(ordered) // 5)
+        prefix = [value for _, value in ordered[:k]]
+        center = statistics.mean(prefix)
+        threshold = max(3 * statistics.pstdev(prefix), abs(center) * 0.05, 1e-3)
+        changepoint = next((ts for ts, value in ordered[k:] if abs(value - center) > threshold), None)
     return {
         "component": component[:100],
         "metric": metric[:120],
@@ -260,12 +294,54 @@ def _profile(
         "fault_peak": peak,
         "peak_zscore": zscore,
         "first_anomaly_ts": first,
+        "fault_min": minimum,
+        "peak_ts": peak_ts,
+        "extreme_ts": extreme_ts,
+        "fault_extreme": extreme,
+        "direction": "drop" if mean is not None and abs(minimum - mean) > abs(peak - mean) else "spike",
+        "effective_zscore": effective,
+        "in_window_changepoint_ts": changepoint,
     }
 
 
-def _profiles(rows: _TimedRows, target: str, query: str, start: float) -> _Summary | None:
+def _component_anomalies(ranking: list[_Row]) -> list[_Row]:
+    """Use all anomalous series, even when one component fills the metric ranking."""
+    groups: defaultdict[str, list[tuple[float, _Row]]] = defaultdict(list)
+    for profile in ranking:
+        onset = profile["first_anomaly_ts"]
+        if onset is None:
+            onset = profile["in_window_changepoint_ts"]
+        if onset is not None:
+            groups[canonical_component(profile["component"])].append((onset, profile))
+
+    anomalies = []
+    for component, entries in groups.items():
+        _, best = max(entries, key=lambda entry: (entry[1]["effective_zscore"] or 0, -entry[0]))
+        anomalies.append({
+            "component": best["component"],
+            "canonical_component": component,
+            "top_metric": best["metric"],
+            "onset_ts": min(ts for ts, _ in entries),
+            "peak_ts": best["extreme_ts"],
+            "direction": best["direction"],
+            "fault_extreme": best["fault_extreme"],
+            "normal_mean": best["normal_mean"],
+            "effective_zscore": best["effective_zscore"],
+            "anomalous_metric_count": len(entries),
+        })
+    return heapq.nsmallest(_LIMIT, anomalies, key=lambda item: (
+        (item["effective_zscore"] or 0) < 3,
+        -(item["effective_zscore"] or 0),
+        item["onset_ts"],
+        item["canonical_component"],
+    ))
+
+
+def _profiles(
+    rows: _TimedRows, target: str, query: str, start: float, *, profiles: bool = True
+) -> _Summary | None:
     """Rank only series observed in the fault window, using strictly earlier baselines."""
-    normal: defaultdict[tuple[str, str], list[float]] = defaultdict(list)
+    normal: defaultdict[tuple[str, str], list[tuple[float, float]]] = defaultdict(list)
     faults: defaultdict[tuple[str, str], list[tuple[float, float]]] = defaultdict(list)
     for timestamp, row in rows:
         component = _component(row)
@@ -281,45 +357,68 @@ def _profiles(rows: _TimedRows, target: str, query: str, start: float) -> _Summa
             if not math.isfinite(value):
                 continue
             key = component, metric
-            if timestamp < start:
-                normal[key].append(value)
-            else:
-                faults[key].append((timestamp, value))
+            samples = normal if timestamp < start else faults
+            samples[key].append((timestamp, value))
 
     if not faults:
         return None
-    ranking = [
-        _profile(component, metric, normal[component, metric], series)
-        for (component, metric), series in faults.items()
-    ]
+    ranking: list[_Row]
+    if not profiles:
+        # Preserve the unprofiled ordering even if a series has a window-local change.
+        ranking = [
+            {"component": component[:100], "metric": metric[:120], "fault_peak": max(v for _, v in series)}
+            for (component, metric), series in faults.items()
+        ]
+        ranking.sort(key=lambda item: (item["component"], item["metric"]))
+        return {"ranking": ranking[:_LIMIT], "series_count": len(ranking)}
+
+    ranking = []
+    for (component, metric), series in faults.items():
+        history = sorted(normal[component, metric], key=lambda sample: sample[0])
+        ranking.append(_profile(component, metric, [value for _, value in history], series))
     ranking.sort(key=lambda profile: (
         profile["first_anomaly_ts"] is None,
         profile["first_anomaly_ts"],
-        -abs(profile["peak_zscore"] or 0),
+        profile["in_window_changepoint_ts"] is None,
+        profile["in_window_changepoint_ts"],
+        -(profile["effective_zscore"] or abs(profile["peak_zscore"] or 0)),
         profile["component"],
         profile["metric"],
     ))
-    return {"ranking": ranking[:_LIMIT], "series_count": len(ranking)}
+    anomalies = _component_anomalies(ranking)
+    for profile in ranking[:_LIMIT]:
+        del profile["fault_extreme"]
+    return {"ranking": ranking[:_LIMIT], "series_count": len(ranking), "component_anomalies": anomalies}
 
 
 def _logs(rows: _TimedRows, target: str, query: str) -> _Summary | None:
-    """Stream matching messages, preferring error examples and then earlier events."""
-    def examples() -> Iterator[_Row]:
-        for timestamp, row in rows:
-            component = _component(row)
-            message = str(row.get("message") or row.get("value") or row.get("log") or row.get("content") or "")
-            if message and _matches(target, component) and query in message.casefold():
-                yield {"timestamp": timestamp, "component": component[:100], "message": message[:300]}
+    """Count matching events per component and template, keeping the first original message."""
+    examples: dict[tuple[str, str], _Row] = {}
+    for timestamp, row in rows:
+        component = _component(row)
+        message = str(row.get("message") or row.get("value") or row.get("log") or row.get("content") or "")
+        if not message or not _matches(target, component) or query not in message.casefold():
+            continue
+        template = " ".join(_LOG_VALUE.sub("#", message).split())
+        key = component, template
+        if key not in examples:
+            examples[key] = {"timestamp": timestamp, "component": component[:100],
+                             "message": message[:300], "repeat_count": 0}
+        example = examples[key]
+        example["repeat_count"] += 1
+        if timestamp < example["timestamp"]:
+            example.update(timestamp=timestamp, message=message[:300])
 
-    logs = heapq.nsmallest(
-        _LIMIT, examples(), key=lambda log: (not _LOG_ERROR.search(log["message"]), log["timestamp"])
-    )
+    logs = heapq.nsmallest(_LIMIT, examples.values(), key=lambda log: (
+        not _LOG_ERROR.search(log["message"]), log["timestamp"], log["component"],
+    ))
     return {"examples": logs} if logs else None
 
 
 class _Span(NamedTuple):
     timestamp: float
     trace: Hashable | None
+    span: Hashable | None
     parent: Hashable | None
     upstream: str
     downstream: str
@@ -346,9 +445,42 @@ def _completed_duration(row: _Row, timestamp: float, end: float, system: str) ->
     return duration_ms
 
 
+def _record_suspect(
+    suspects: dict[str, _Row], call: _Span, upstream: str, exclusive: float, leaf_error: bool
+) -> None:
+    if call.downstream not in suspects:
+        suspects[call.downstream] = {
+            "component": call.downstream[:100],
+            "canonical_component": canonical_component(call.downstream)[:100],
+            "leaf_error_count": 0,
+            "error_count": 0,
+            "max_exclusive_ms": 0.0,
+            "max_total_ms": 0.0,
+            "first_anomaly_ts": call.timestamp,
+            "upstream_callers": set(),
+        }
+    item = suspects[call.downstream]
+    if upstream:
+        item["upstream_callers"].add(upstream[:100])
+    # Prefer the earliest error, otherwise the earliest call at maximum exclusive latency.
+    if call.error:
+        if not item["error_count"] or call.timestamp < item["first_anomaly_ts"]:
+            item["first_anomaly_ts"] = call.timestamp
+        item["error_count"] += 1
+        item["leaf_error_count"] += leaf_error
+    elif not item["error_count"] and (exclusive, -call.timestamp) > (
+        item["max_exclusive_ms"], -item["first_anomaly_ts"]
+    ):
+        item["first_anomaly_ts"] = call.timestamp
+    item["max_exclusive_ms"] = max(item["max_exclusive_ms"], exclusive)
+    item["max_total_ms"] = max(item["max_total_ms"], call.duration_ms)
+
+
 def _traces(rows: _TimedRows, target: str, query: str, end: float, system: str) -> _Summary | None:
     """Resolve parents only within the same trace, even when children appear first."""
     parents: dict[tuple[Hashable | None, Hashable | None], str] = {}
+    child_duration_sum: defaultdict[tuple[Hashable, Hashable], float] = defaultdict(float)
+    child_has_error: set[tuple[Hashable, Hashable]] = set()
     calls: list[_Span] = []
     for timestamp, row in rows:
         duration_ms = _completed_duration(row, timestamp, end, system)
@@ -359,10 +491,11 @@ def _traces(rows: _TimedRows, target: str, query: str, end: float, system: str) 
         component = _component(row)
         if trace and span:
             parents[trace, span] = component
-        calls.append(_Span(
+        call = _Span(
             timestamp=timestamp,
             trace=trace,
-            parent=row.get("parent_span") or row.get("parent_id") or row.get("pid"),
+            span=span,
+            parent=row.get("parent_span") or row.get("parent_id") or row.get("pid") or row.get("parent_span_id"),
             upstream=row.get("upstream") or (component if row.get("dsName") else ""),
             downstream=str(row.get("downstream") or row.get("dsName") or component),
             operation=str(
@@ -375,15 +508,28 @@ def _traces(rows: _TimedRows, target: str, query: str, end: float, system: str) 
                 or str(row.get("error")).lower() == "true"
                 or str(row.get("status_code", "")) not in {"", "None", "0", "200", "OK"}
             ),
-        ))
+        )
+        calls.append(call)
+        # Account for all completed children before filtering by target or query.
+        if trace and call.parent:
+            child_duration_sum[trace, call.parent] += duration_ms
+            if call.error:
+                child_has_error.add((trace, call.parent))
+
+    suspects: dict[str, _Row] = {}
 
     def spans() -> Iterator[_Row]:
         for call in calls:
             upstream = str(call.upstream or parents.get((call.trace, call.parent), ""))
-            if not (_matches(target, upstream) or _matches(target, call.downstream)):
+            downstream_matches = _matches(target, call.downstream)
+            if not (downstream_matches or _matches(target, upstream)):
                 continue
             if query not in f"{call.trace} {upstream} {call.downstream} {call.operation}".casefold():
                 continue
+            if downstream_matches and call.downstream:
+                key = call.trace, call.span
+                exclusive = max(0.0, call.duration_ms - child_duration_sum.get(key, 0.0))
+                _record_suspect(suspects, call, upstream, exclusive, call.error and key not in child_has_error)
             yield {
                 "timestamp": call.timestamp,
                 "trace_id": str(call.trace or "")[:80],
@@ -397,7 +543,16 @@ def _traces(rows: _TimedRows, target: str, query: str, end: float, system: str) 
     ranked = heapq.nsmallest(
         _LIMIT, spans(), key=lambda span: (not span["error"], -span["duration_ms"], span["timestamp"])
     )
-    return {"spans": ranked} if ranked else None
+    if not ranked:
+        return None
+    for item in suspects.values():
+        item["max_exclusive_ms"] = round(item["max_exclusive_ms"], 3)
+        item["upstream_callers"] = sorted(item["upstream_callers"])[:4]
+    causal_suspects = heapq.nsmallest(_LIMIT, suspects.values(), key=lambda item: (
+        item["leaf_error_count"] == 0, item["error_count"] == 0, -item["leaf_error_count"],
+        -item["max_exclusive_ms"], item["first_anomaly_ts"], item["component"],
+    ))
+    return {"spans": ranked, "causal_suspects": causal_suspects}
 
 
 def _observation_bound(
@@ -470,7 +625,7 @@ class OpenRCAObservationBackend:
         lower = start - self.normal_window_s if source == "metrics" and self.profiles else start
         rows = self._visible_rows(source, lower, end)
         if source == "metrics":
-            summary = _profiles(rows, target, text, start)
+            summary = _profiles(rows, target, text, start, profiles=self.profiles)
         elif source == "logs":
             summary = _logs(rows, target, text)
         else:
@@ -479,11 +634,6 @@ class OpenRCAObservationBackend:
             return {"status": "unavailable", "reason": "no_matching_telemetry"}
         if source == "metrics" and self.profiles:
             summary["normal_start"] = lower
-        elif source == "metrics":
-            summary["ranking"] = [
-                {key: profile[key] for key in ("component", "metric", "fault_peak")}
-                for profile in summary["ranking"]
-            ]
         return {"status": "success", "structured_summary": dict(summary, t_start=start, t_end=end)}
 
     def _parse_query(self, args: Mapping[str, Any], query: str) -> tuple[str, float, float]:

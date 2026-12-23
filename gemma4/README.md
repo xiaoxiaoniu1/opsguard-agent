@@ -10,8 +10,9 @@
 | [`v3/`](v3) | `v3` 固定双角色 | `SequentialAgent` 串行 | `4 min / 40 calls / 50 turns` | 每题固定先跑只读诊断角色；修复角色无 `run_command` | `0.05` / `0.05` |
 | [`v4/`](v4) | `v4` 双角色测试反馈 | `SequentialAgent` 串行 | `4 min / 40 calls / 50 turns` | 修复阶段补回 `run_command` 针对性测试反馈闭环 | `0.05` / `0.08` |
 | [`v5/`](v5) | `v5` 预算与策略修正 | 单角色修复 | `8 min / 28 calls / 80 turns` | 题面即规格、分段调用提醒（第 18 次触发 `budget_warning`）、非空补丁门禁 | **`0.18` / `0.15`** |
-| [`v6/`](v6) | `v6` 自研代码 ACI | 单角色 + `ogt.py` | `8 min / 28 calls / 80 turns` | 挂载纯标准库代码 ACI：AST 异构图 `locate`、语法门禁 `edit`、`sys.setprofile` 动态 `trace`、提交前 `check` | 已提交评测中 |
-| [`v7/`](v7) | `v7` 按需上下文隔离双角色 | 根修复者 + `agent_tool` | `8 min / 28 calls / 80 turns` | 在 `v6` 基础上以修复者为根，仅在首轮定位存在跨文件歧义时按需委派 1 次只读 `code_analyzer`（`skip_summarization: true`） | 待提交评测 |
+| [`v6/`](v6) | `v6` 自研代码 ACI | 单角色 + `ogt.py` | `8 min / 28 calls / 80 turns` | 挂载纯标准库代码 ACI：AST 异构图 `locate`、语法门禁 `edit`、`sys.setprofile` 动态 `trace`、提交前 `check`（`SkillToolset` 安装与全仓 AST 扫描在大仓上引入调用与耗时损耗） | `0.17` / `0.13` |
+| [`v7/`](v7) | `v7` 按需上下文隔离双角色 | 根修复者 + `agent_tool` | `8 min / 28 calls / 80 turns` | 在 `v6` 基础上以修复者为根，仅在首轮定位存在跨文件歧义时按需委派 1 次只读 `code_analyzer`（`skip_summarization: true`；与 `v6` 共享 `ogt.py` 及 28 次总调用池） | 暂缓提交（诊断对照） |
+| [`v8/`](v8) | `v8` 零税精炼单角色 | 单角色零安装原生门禁 | `8 min / 28 calls / 80 turns`（单命令 `120s`） | 移除 `SkillToolset` / `install.py` / `ogt.py` 调用税与 `tests/` 盲区；保留原生 `py_compile` + `_swegemma_baseline` 差异提交门禁、批量 `git grep`/`sed`、第 6–10 次编辑窗口（硬截止第 12 次）及 `timeout 60` 三级测试回退 | 待提交评测 |
 
 ## 本地与服务器评测说明
 

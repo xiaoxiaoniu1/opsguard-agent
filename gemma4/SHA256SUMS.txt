@@ -1,3 +1,4 @@
 931ad01adc3a090555592b166ab4a81580d9427c29bd4e198bf21883633c06cd  v5-单角色预算修正/submission.zip
 1665169a4cddb326ca753ac00b3b6a3a1438bf3e4af146e185bed3af79c33867  v6-自研工具/submission.zip
 392c4cdaea853b2205b1529d407b67d1881f8b434c332b99cda46b062922eb01  v7-双角色v2/submission.zip
+fee2d4f87f969ae023b28abb549cf007dabaab330ccd9c7d56b21a828479a8d6  v8-零税精炼单角色/submission.zip

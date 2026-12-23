@@ -211,6 +211,19 @@ def test_component_anomalies_cover_replicas_and_metrics_beyond_top_eight(tmp_pat
     assert score_task(task, task, observations=ctx.observations)["evidence_backed"]
 
 
+def test_zero_baseline_byte_counters_do_not_drown_calibrated_spikes(tmp_path):
+    table(tmp_path / "Market/tasks.csv", ["t_start", "t_end"], [100, 130])
+    table(tmp_path / "Market/metrics.csv", ["timestamp", "cmdb_id", "kpi_name", "value"],
+          [90, "node-1.adservice-0", "bytes_rx", 0], [95, "node-1.adservice-0", "bytes_rx", 0],
+          [101, "node-1.adservice-0", "bytes_rx", 250000],
+          [90, "node-6.productcatalogservice2-0", "cpu_throttled", 0.04],
+          [95, "node-6.productcatalogservice2-0", "cpu_throttled", 0.04],
+          [110, "node-6.productcatalogservice2-0", "cpu_throttled", 900.0])
+    anomalies = observe(context(tmp_path), "metrics")["structured_summary"]["component_anomalies"]
+    assert [a["canonical_component"] for a in anomalies] == ["productcatalogservice", "adservice"]
+    assert anomalies[0]["top_metric"] == "cpu_throttled" and anomalies[0]["onset_ts"] == 110
+
+
 def test_midnight_changepoint_requires_profiles_and_enough_in_window_samples(tmp_path):
     start = 1614787200
     table(tmp_path / "Telecom/tasks.csv", ["t_start", "t_end"], [start, start + 600])

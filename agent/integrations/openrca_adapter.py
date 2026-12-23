@@ -266,7 +266,11 @@ def _profile(
             zscore = deviation if math.isfinite(deviation) else None
         # max keeps the earliest sample on ties in the chronological series.
         extreme_ts, extreme = max(ordered, key=lambda sample: abs(sample[1] - mean))
-        strength = abs(extreme - mean) / max(std, abs(mean) * 0.02, 1e-3)
+        strength = (
+            math.log1p(abs(extreme))
+            if std == 0 and mean == 0
+            else abs(extreme - mean) / max(std, abs(mean) * 0.02, 1e-3)
+        )
         effective = round(strength, 3) if math.isfinite(strength) else None
         if len(baseline) >= 2:
             reference = mean
@@ -317,11 +321,16 @@ def _component_anomalies(ranking: list[_Row]) -> list[_Row]:
     anomalies = []
     for component, entries in groups.items():
         _, best = max(entries, key=lambda entry: (entry[1]["effective_zscore"] or 0, -entry[0]))
+        cutoff = max(3.0, 0.1 * (best["effective_zscore"] or 0))
+        significant = [
+            ts for ts, p in entries
+            if p["effective_zscore"] is None or p["effective_zscore"] >= cutoff
+        ]
         anomalies.append({
             "component": best["component"],
             "canonical_component": component,
             "top_metric": best["metric"],
-            "onset_ts": min(ts for ts, _ in entries),
+            "onset_ts": min(significant or (ts for ts, _ in entries)),
             "peak_ts": best["extreme_ts"],
             "direction": best["direction"],
             "fault_extreme": best["fault_extreme"],

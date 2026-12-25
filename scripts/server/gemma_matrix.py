@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from importlib.metadata import version
 import json
 import os
@@ -21,7 +21,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.server.common import GEMMA, api_key, digest, file_hash, freeze, resolve_endpoint, write
 
 ARMS = {"C0": "C0", "C1": "C1", "C2": "v5", "C4": "v6", "C5": "v7"}
+EXTRA_ARMS = {"C6": "v8", "C7": "v9"}
+ALL_ARMS = {**ARMS, **EXTRA_ARMS}
 SIZES = {"train_30": 30, "holdout_99": 99}
+
+
+def _selection(parser: argparse.ArgumentParser, option: str, values: Collection[str], choices: Collection[str]) -> list[str]:
+    if isinstance(values, str):
+        values = [values]
+    names = " ".join(values).replace(",", " ").split()
+    if names == ["all"]:
+        return list(choices)
+    if not names or any(name not in choices for name in names):
+        parser.error(f"{option}: choose from {', '.join(choices)} or all")
+    return list(dict.fromkeys(names))
 
 
 def split_ids(tasks: list[dict[str, Any]], subsets: Path) -> dict[str, list[str]]:
@@ -135,6 +148,8 @@ def main(*, evaluator: Callable[..., object] | None = None) -> None:
     parser.add_argument("--assets", type=Path, default=Path("gemma4"))
     parser.add_argument("--data-root", type=Path, default=Path("data/gemma4"))
     parser.add_argument("--output-dir", type=Path, default=Path("runs/gemma4"))
+    parser.add_argument("--arms", nargs="+", help="Comma- or space-separated arms, or all (adds C6/v8 and C7/v9)")
+    parser.add_argument("--splits", nargs="+", help="Select train_30 and/or holdout_99 (default: all)")
     parser.add_argument("--concurrency", type=int, default=1)
     parser.add_argument("--model", default=GEMMA)
     parser.add_argument("--api-base", default=os.getenv("OPSGUARD_API_BASE") or None)
@@ -143,6 +158,9 @@ def main(*, evaluator: Callable[..., object] | None = None) -> None:
     args = parser.parse_args()
     if args.concurrency < 1:
         parser.error("positive concurrency required")
+    arms = _selection(parser, "--arms", getattr(args, "arms", None) or ARMS, ALL_ARMS)
+    selected_arms = {arm: ALL_ARMS[arm] for arm in arms}
+    selected_splits = _selection(parser, "--splits", getattr(args, "splits", None) or SIZES, SIZES)
     out, assets = args.output_dir, args.assets
     model = getattr(args, "model", GEMMA)
     api_base = getattr(args, "api_base", None)
@@ -152,7 +170,7 @@ def main(*, evaluator: Callable[..., object] | None = None) -> None:
            str(args.data_root / "snapshots"), "--concurrency", str(args.concurrency)]
     analyzer = assets / "eval/analyze_results.py"
     if args.dry_run:
-        print("dry-run", model, url, *cmd, SIZES, ARMS, analyzer)
+        print("dry-run", model, url, *cmd, {s: SIZES[s] for s in selected_splits}, selected_arms, analyzer)
         return
     os.environ.update(MODEL_PROXY_URL=url, PYTHONDONTWRITEBYTECODE="1")
     if key := api_key():
@@ -160,23 +178,29 @@ def main(*, evaluator: Callable[..., object] | None = None) -> None:
     if evaluator is None and version("swegemma") != "0.2.11":
         raise ValueError("install the synced swegemma 0.2.11 wheel")
     rows = [json.loads(line) for line in tasks.read_text().splitlines() if line.strip()]
-    splits = split_ids(rows, assets / "eval/subsets")
+    partitions = split_ids(rows, assets / "eval/subsets")
+    splits = {name: partitions[name] for name in selected_splits}
     reference = {r["instance_id"]: r for r in rows}
     analyze = runpy.run_path(str(analyzer))["analyze"]
-    hashes = {str(p.relative_to(assets)): file_hash(p) for v in ("C0", "v5", "v6", "v7")
-              for p in (assets / v).rglob("*") if p.is_file()}
+    sources = set(selected_arms.values())
+    if "C1" in sources:
+        sources.remove("C1")
+        sources.update(("C0", "v5"))
+    hashes = {p.relative_to(assets).as_posix(): file_hash(p) for v in sorted(sources)
+              for p in sorted((assets / v).rglob("*")) if p.is_file()}
     manifest = freeze(out, dict(benchmark="gemma4", mode="scripted" if evaluator else "live_llm",
-                                model=model, endpoint=url, external_api=bool(api_base), splits=splits,
+                                model=model, endpoint=url, external_api=bool(api_base), arms=selected_arms, splits=splits,
                                 grade_version="swegemma-0.2.11", tasks_sha256=file_hash(tasks),
                                 submissions=digest(hashes), analyzer=file_hash(analyzer), driver=file_hash(__file__)),
                       args.resume)
     for split, ids in splits.items():
         (out / f"{split}.txt").write_text("\n".join(ids) + "\n")
     with TemporaryDirectory(dir=out) as temp:
-        submissions = {arm: assets / name for arm, name in ARMS.items()}
-        submissions["C1"] = shutil.copytree(assets / "C0", Path(temp) / "C1")
-        for name in ("eval_config.yaml", "configs/sampling.yaml"):
-            shutil.copy2(assets / "v5" / name, submissions["C1"] / name)
+        submissions = {arm: assets / name for arm, name in selected_arms.items()}
+        if "C1" in submissions:
+            submissions["C1"] = shutil.copytree(assets / "C0", Path(temp) / "C1")
+            for name in ("eval_config.yaml", "configs/sampling.yaml"):
+                shutil.copy2(assets / "v5" / name, submissions["C1"] / name)
         if model != GEMMA:
             # swegemma reads model IDs from the submission, including v7's sub-agent.
             for arm, submission in submissions.items():

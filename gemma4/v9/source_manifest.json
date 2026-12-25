@@ -1,0 +1,70 @@
+{
+  "source_author": "HuaiNan (HuaiNan54321)",
+  "source_project": "AIops-agent tutorial",
+  "source_version": "local snapshot identified by SHA-256, Git metadata unavailable",
+  "authorization": "User confirmed author authorization for Kaggle submission in this chat on 2026-11-15",
+  "files": [
+    {
+      "path": "agent/agents/code_fix.py",
+      "sha256": "1df73f3b6ba387cdaa14c20483b024c6bd0ea52308baa800fbcdde33d8ae6812"
+    },
+    {
+      "path": "agent/agents/prompts.py",
+      "sha256": "4fa7a3da292e9a9dbe1d2a40efe4cf8489e0493d404a060a07018b4e57d144d6"
+    },
+    {
+      "path": "agent/core/sdk_runner.py",
+      "sha256": "7dc175e9535563b08418c9c15efba52487a053e151cadf6e8f35610ace10c8ba"
+    },
+    {
+      "path": "agent/config.py",
+      "sha256": "3c8cba615b958a6ce6f25a7a3d003d799a5ee51d49bbd02cf933db8881cddda3"
+    }
+  ],
+  "baseline_submission_sha256": "8902305fbbdffbd60b2181b1ce533cb8a1a09faebaead3e1c47363b2447bc318",
+  "references": [
+    {
+      "author": "Igor Zharov",
+      "notebook_version": "V10",
+      "url": "https://www.kaggle.com/code/flexonafft/gemma-4-budget-aware-coding-agent-v2",
+      "license": "Apache-2.0",
+      "reference_prompt_sha256": "7f8dde62578a247ffbfc1a519b712ae65849fcfae1ee70c49e0628cab74cbef6",
+      "adapted_idea": "call phase budgeting and non-empty eligible patch",
+      "copied_source": false
+    },
+    {
+      "author": "Hanif Noer Rofiq",
+      "notebook_version": "V7",
+      "url": "https://www.kaggle.com/code/hanifnoerrofiq/patchsmith-gemma-4-developer-agent",
+      "license": "Apache-2.0",
+      "reference_prompt_sha256": "02f5e202b2649305cc5bcc9f9734a0a0b6ad35d094bac1e872f57c12907af361",
+      "adapted_idea": "verification reserve and focused validation",
+      "copied_source": false
+    }
+  ],
+  "task_spec_sha256": "e073c5492da050c1ceee252764fbec68916ac9da0765d3fe884e25b7071953b4",
+  "parent_submission_sha256": "931ad01adc3a090555592b166ab4a81580d9427c29bd4e198bf21883633c06cd",
+  "ablation_feedback_from_v6": {
+    "v6_submission_sha256": "1665169a4cddb326ca753ac00b3b6a3a1438bf3e4af146e185bed3af79c33867",
+    "v6_public_score": 0.17,
+    "v6_private_score": 0.13,
+    "removed_bottlenecks": [
+      "paid SkillToolset install.py startup call overhead",
+      "ogt.py locate filtering out tests/ files",
+      "full-repository Python ast.parse overhead on 2-vCPU containers",
+      "ogt.py check 1800-char diff truncation triggering duplicate git diff calls"
+    ]
+  },
+  "ablation_feedback_from_v8": {
+    "v8_submission_sha256": "fee2d4f87f969ae023b28abb549cf007dabaab330ccd9c7d56b21a828479a8d6",
+    "v8_public_score": 0.18,
+    "v8_private_score": 0.12,
+    "mechanism_fixes": [
+      "Restore the 240s outer limit for slow imports and tier timeout -k 2s checks at 90s, 150s for observed cold starts and 30s for direct assertions.",
+      "Replace deadline-driven blind edits with evidence from target lines and the contract in calls 6-12. Stop on green after compilation and focused behavior pass.",
+      "Cap get_status at two calls per task and consume the automatic budget_warning without polling.",
+      "Include new source via git add -N and check compilation, status, baseline diff statistics and the full non-empty production diff before submission.",
+      "Treat submit_patch as terminal even for an empty patch. Resolve gate failures before the single final call."
+    ]
+  }
+}

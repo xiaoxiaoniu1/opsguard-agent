@@ -18,6 +18,66 @@ OpsGuard 是一套面向生产告警排障与故障修复闭环的 Python Agent 
 | 策略进化 | 只挖掘开发集轨迹，独立复跑目标题和冻结验证集 | 提案、门禁报告、版本与回滚指针 |
 | 基准评测 | 冻结题集、模型、预算和评分器，隔离实验分组 | 逐题 JSONL、配对翻转和成本分母 |
 
+## 评测体系与外部 SOTA 基准参照
+
+项目围绕「运维故障根因诊断」与「代码缺陷自动修复」两条核心能力线，在 **三套公开权威基准**（`OpenRCA 1.0`、`Gemma 4 Developer Agent`、`SWE-bench Lite`）上对照闭源旗舰、开源大模型与同量级小模型评估 Harness 工程增益，并以仓内对抗快照验证无故障零误动作边界。
+
+| 能力域 | 评测基准与题量 | 核心评测指标 | 工程与安全约束指标 |
+| --- | --- | --- | --- |
+| **多模态根因诊断** | **OpenRCA 1.0**（335 题：Bank / Market / Telecom） | **Top-1 Accuracy**（组件+原因+时间全对）、**Partial Score** | **Evidence-Backed Rate**（观测证据支撑率） |
+| **代码缺陷修复（竞赛基座）** | **Gemma 4 Developer Agent**（Kaggle 隐藏榜 + 公开 129 题） | **Resolved Rate**（干净沙箱官方验收测试通过率） | 非空补丁率、单题计费调用数、命令超时率 |
+| **代码缺陷修复（通用迁移）** | **SWE-bench Lite**（300 题真实开源 Python Issue） | **Resolved Rate**（`% Resolved`） | 提交前语法门禁通过率、单题轮数与耗时 |
+| **离线防误伤回归** | 仓内对抗集（9 个对照快照 / 13 个基础场景） | 诊断与路由联合通过率 | **False Auto-Action Rate = 0%**（零误自动处置） |
+
+### 1. OpenRCA 1.0 故障根因诊断：外部基线 vs 本项目 9B 实测
+
+OpenRCA 要求模型在数十 GB 企业级原始指标、分布式调用链和海量日志中同时定位**根因组件、故障原因与精确发生时间**，即使前沿闭源模型直接推理也仅有个位数准确率。外部基线引自微软官方论文（*OpenRCA: Can Large Language Models Locate the Root Cause of Software Failures?*, ICLR 2025）：
+
+| 模型梯队 | 模型与执行框架 | 工具与安全边界 | Top-1 Accuracy | Partial Score | 证据支撑率 / 说明 |
+| --- | --- | --- | ---: | ---: | --- |
+| 闭源旗舰（标准采样） | `GPT-4o`（Balanced Sampling） | 单轮遥测采样输入 | `3.28%` | — | ICLR 2025 论文基线 |
+| 闭源旗舰（标准采样） | `Claude 3.5 Sonnet`（Balanced Sampling） | 单轮遥测采样输入 | `3.88%` | — | ICLR 2025 论文基线 |
+| 闭源旗舰（标准采样） | `Gemini 1.5 Pro`（Balanced Sampling） | 长上下文遥测输入 | `6.27%` | — | ICLR 2025 论文基线 |
+| 闭源旗舰 + 官方 Agent | `GPT-4o` + `RCA-Agent` | 开放任意 Python 脚本编写与执行 | `8.96%` | — | ICLR 2025 官方 Agent |
+| 闭源旗舰 + 官方 Agent | `Claude 3.5 Sonnet` + `RCA-Agent` | 开放任意 Python 脚本编写与执行 | **`11.34%`** | — | ICLR 2025 论文报告最高分 |
+| 开源大模型（论文基线） | `Llama 3.1 Instruct`（Standard / `RCA-Agent`） | 标准采样 / 开放 Python 执行 | `2.99%` / `3.28%` | — | ICLR 2025 开源对照 |
+| **本地 9B 小模型（本项目）** | `Qwen3.5-9B` + **OpsGuard `B0`**（原始切片） | **禁用任意 Shell，仅只读 `observe`** | `1.60%` (`test_250`) / `2.09%` (`all_335`) | `0.0530` | 证据支撑率 `99.2%`（v1 `B0`: `4.40%`） |
+| **本地 9B 小模型（本项目）** | `Qwen3.5-9B` + **OpsGuard `B1`**（时序/因果画像） | **禁用任意 Shell，仅只读 `observe`** | `8.00%` (`test_250`) / `6.89%` (`all_335`) | `0.1623` | 证据支撑率 `99.2%` |
+| **本地 9B 小模型（本项目）** | **`Qwen3.5-9B` + OpsGuard `B2`（画像 + 二轮独立审计）** | **禁用任意 Shell，仅只读 `observe`** | **`8.80%`** (`test_250`) / **`7.46%`** (`all_335`) | **`0.1776`** | **证据支撑率 `99.6%`（以 9B 本地小模型逼近 `GPT-4o + RCA-Agent`）** |
+
+> 注：新一代超大推理模型（如 `Claude Opus 4.5+`、`DeepSeek-R1`）配合不限步数的重型 Python 数据分析沙箱在扩展版节点/路径指标上可推高至 `35%+`，但单题算力开销高出一个数量级以上；`OpsGuard B2` 在单张 `RTX 3090 (24GB)` 且严禁开放通用 Shell 的生产安全约束下，将 `9B` 模型封存测试集 `Top-1` 提升至 `8.80%`（相对 `v1 B2` 的 `4.80%` 提升 `+83.3%`，`Partial Score` 提升 `+122.3%`，McNemar 配对检验 `p = 0.00028`）。
+
+### 2. Gemma 4 Developer Agent 代码修复：竞赛隐藏榜与公开 129 题参照
+
+该基准固定使用 `gemma-4-31b-it-qat-w4a16-ct` 量化基座与官方 `swegemma` 判分器。需注意**线上 Kaggle 隐藏榜**（多文件复杂仓 + 12 小时总时限）与**线下 129 道公开开发题**难度分布差异显著，不可跨集合直接比较绝对数值：
+
+| 评测子集 | 方案 / 版本 | 架构与预算策略 | Public / 公开集通过率 | Private Score | 参照说明 |
+| --- | --- | --- | ---: | ---: | --- |
+| Kaggle 隐藏榜 | 官方入门示例（Starter Baseline） | 默认提示词 + 开启 3 个代码图工具 | `0.03` | `0.01` | 官方初始基线 |
+| Kaggle 隐藏榜 | **OpsGuard `C0 (v2)`** | 教学单角色移植（`4m / 40 calls`） | `0.12` | `0.13` | 无现成红测试时易回滚产出空补丁 |
+| Kaggle 隐藏榜 | **OpsGuard `v3` → `v4`** | `SequentialAgent` 固定双角色（无/有测试反馈） | `0.05` → `0.05` | `0.05` → `0.08` | 证明测试反馈有效，但固定前置串行诊断挤占预算 |
+| Kaggle 隐藏榜 | **OpsGuard `C2 (v5)`** | 单角色契约化 + 分段预算（`8m / 28 calls / 240s`） | **`0.18`** | **`0.15`** | **本项目当前已测最高私榜分（纯零样本 Harness，无 LoRA）** |
+| Kaggle 隐藏榜 | **OpsGuard `C4 (v6)` / `C6 (v8)`** | 挂载 `ogt.py` 代码 ACI / 去税 `120s` 紧超时 | `0.17` / `0.18` | `0.13` / `0.12` | 验证了 Skill 启动调用税及 `120s` 过短超时对大仓的影响 |
+| Kaggle 隐藏榜 | **OpsGuard `C7 (v9)`** | 零税证据门禁 + 分级限时 + `Stop-on-Green` + 提交前硬门禁 | *待提交实测* | *待提交实测* | 修复 `v8` 五项机制缺陷（见 [`gemma4/v9/`](gemma4/v9)） |
+| Kaggle 隐藏榜 | 社区开源高分 Notebook（`PatchSmith V7` / `Budget-Aware V10` / `Ayush LoRA V9`） | 单角色分段预算或叠加编辑 LoRA（`8m / 28 calls`） | `0.20` – `0.22` | `~0.12` – `0.17` | 社区公开高分方案（受单次采样方差影响私榜普遍位于 `0.12–0.17`） |
+| Kaggle 隐藏榜 | 竞赛终榜 Top-1 天花板 | 混合检索（BM25 + Embedding）+ 深度调优与后训练 | — | `~0.34` | 竞赛私榜最高水位参照 |
+| **公开开发集（129 题）** | 社区 `Gemma 4 31B` 标准基线（`swegemma`） | `gemma-4-31b-it-qat-w4a16-ct`（32k 上下文沙箱） | **`53–54 / 129`（`~41%–42%`）** | — | 部分题目受离线沙箱缺失测试依赖限制（换用大型教师模型在同一沙箱上限约 `58–59 / 129`，即 `~45%`） |
+
+### 3. SWE-bench Lite（300 题）通用代码修复：跨模型量级公开水位参照
+
+为评估修复架构在通用开源 Python 仓库及不同尺寸模型上的外部迁移能力，下表汇总了 `SWE-bench Lite` 官方榜单（`swebench.com`）与 *SWE-Gym* / *SWE-smith* 论文中各模型量级的公开代表基线：
+
+| 模型梯队 | 代表模型 | Agent 框架 / 训练配置 | SWE-bench Lite (% Resolved) | 对本项目的参照意义 |
+| --- | --- | --- | ---: | --- |
+| 闭源旗舰 SOTA | `Claude Sonnet 4 / 4.5` | 定制重型 Agent Scaffold | `60.0%` – `76.0%+` | 当前行业闭源最高水位 |
+| 闭源主流基线 | `Claude 3.5 Sonnet` | `SWE-agent` / `OpenHands` | `40.7%` – `51.0%` | 主流闭源 Coding Agent 基准线 |
+| 闭源主流基线 | `GPT-4o` | `SWE-agent` / `AutoCodeRover` | `27.0%` – `38.0%` | 第一代多模态闭源旗舰基线 |
+| 开源旗舰大模型（600B+ MoE） | `DeepSeek-V3 (671B)` / `DeepSeek-R1 (671B)` | 标准 SWE Scaffold / `Agentless` | `36.7%` – `47.0%` | 超大参数开源模型基准线 |
+| 开源中大模型（32B，未做轨迹微调） | `Qwen2.5-Coder-32B-Instruct` | 基础 `OpenHands` / `SWE-agent`（Zero-shot） | `3.0%` – `31.0%` | 同 30B 级未微调开源模型，得分高度依赖编辑容错与定位脚手架 |
+| 开源中大模型（32B，专项轨迹微调） | `SWE-agent-LM-32B`（*SWE-smith*） | `SWE-agent` + 5,016 条合成轨迹 SFT | **`30.7%`** | 32B 级开源单次采样（Pass@1）微调代表高点 |
+| **开源小模型（7B–9B，未做轨迹微调）** | **`Qwen2.5-Coder-7B-Instruct`** | 基础 `SWE-agent` / `OpenHands`（Zero-shot） | **`1.0%` – `1.8%`**（强脚手架约 `10%–15%`） | **单卡小模型裸跑通用 Agent 极易因定位迷失与编辑失配接近零分** |
+| **开源小模型（7B，专项轨迹微调）** | **`SWE-agent-LM-7B`（*SWE-smith*）** | `SWE-agent` + 数千条 SWE 轨迹 SFT | **`11.7%`** | **单卡 7B–9B 小模型在通用仓库修复上的关键突破标杆** |
+
 ## 核心工程特性
 
 - **告警接入、TTL 去重与任务级预算隔离（[`agent/integrations/ingest.py`](agent/integrations/ingest.py) · [`agent/core/run_context.py`](agent/core/run_context.py)）**
@@ -93,6 +153,7 @@ OpsGuard-Agent/
 │   ├── openrca_runner.py        # 分层冻结、逐题评分与断点续跑
 │   ├── report_suite.py          # 跨基准分表与配对复算
 │   └── aggregate.py             # 统一分母指标统计与成本汇总
+├── gemma4/                      # Gemma 4 31B 代码修复演进套件（C0, v3..v9）与轨迹归因器
 ├── scripts/server/              # rsync、Slurm、vLLM 与三套基准驱动
 ├── alerts/                      # 标准化故障告警评测场景集
 ├── tests/                       # 单元与全链路离线回归测试集

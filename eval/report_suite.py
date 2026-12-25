@@ -42,6 +42,7 @@ GEMMA_FIELDS = (
 )
 OPENRCA_ARMS = ("B0", "B1", "B2", "B3")
 GEMMA_ARMS = ("C0", "C1", "C2", "C4", "C5")
+GEMMA_OPTIONAL_ARMS = ("C6", "C7")
 SWE_ARMS = ("mini", "opsguard")
 
 
@@ -309,7 +310,7 @@ def matrix_panels(directory: Path, kind: str) -> list[Record]:
         arms, combined_name = OPENRCA_ARMS, "all_335"
     else:
         splits, fingerprint = manifest["splits"], None
-        arms, combined_name = GEMMA_ARMS, "all_129"
+        arms, combined_name = (*GEMMA_ARMS, *GEMMA_OPTIONAL_ARMS), "all_129"
     task_ids = list(chain.from_iterable(splits.values()))
     if len(task_ids) != len(set(task_ids)):
         raise ValueError(f"{directory}: duplicate or overlapping split IDs")
@@ -329,7 +330,8 @@ def matrix_panels(directory: Path, kind: str) -> list[Record]:
             panels.append(_panel(kind, split, manifest["mode"], manifest, by_arm, len(keys)))
     if not combined:
         raise ValueError(f"{directory}: no matrix task records")
-    panels.append(_panel(kind, combined_name, manifest["mode"], manifest, combined, len(task_ids)))
+    if kind != "gemma4" or len(splits) > 1:
+        panels.append(_panel(kind, combined_name, manifest["mode"], manifest, combined, len(task_ids)))
     return panels
 
 
@@ -514,7 +516,11 @@ def _live_evidence(panel: Record, size: int, arms: tuple[str, ...]) -> str:
         return PENDING
     if any(panel["arms"].get(arm, {}).get("known") != size for arm in arms):
         return PENDING
-    if any(pair["paired_known"] != size for pair in panel["pairs"]):
+    pairs = panel["pairs"]
+    if arms == GEMMA_ARMS:
+        pairs = [p for p in pairs if p.get("left") not in GEMMA_OPTIONAL_ARMS
+                 and p.get("right") not in GEMMA_OPTIONAL_ARMS]
+    if any(pair["paired_known"] != size for pair in pairs):
         return PENDING
     return "，".join(f'{arm} {panel["arms"][arm]["passed"]}/{size}' for arm in arms)
 

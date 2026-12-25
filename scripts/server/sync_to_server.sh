@@ -37,6 +37,9 @@ sync_files /gemma4/C0 "$archive/03-我的四次提交/02-教学单角色/submiss
 for version in v5-单角色预算修正 v6-自研工具 v7-双角色v2 v8-零税精炼单角色; do
     sync_files "/gemma4/${version:0:2}" "$exp/$version/submission/"
 done
+v9="$exp/v9-证据门禁与提前收尾/submission"
+if [[ ! -d "$v9" ]]; then v9="$root/gemma4/v9"; fi
+if [[ -d "$v9" ]]; then sync_files /gemma4/v9 "$v9/"; fi
 sync_files /gemma4/eval "$exp/eval/analyze_results.py"
 for ids in "$exp/eval/subsets/"{train_30,holdout_99}.txt; do
     if [[ -f "$ids" ]]; then sync_files /gemma4/eval/subsets "$ids"; fi

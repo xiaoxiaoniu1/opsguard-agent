@@ -96,6 +96,8 @@ class ProbeStats(_Frozen):
     avg_tool_calls: float
     avg_turns: float
     avg_latency_s: float
+    evidence_backed_rate: float | None = None
+    partial_score: float | None = None
 
 
 class GateReport(_Frozen):

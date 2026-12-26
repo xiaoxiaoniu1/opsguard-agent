@@ -29,7 +29,10 @@ _COMPONENT_FIELDS = (
 )
 _WIDE_METRICS = ("rr", "sr", "cnt", "count", "mrt", "avg_time", "num", "succee_num", "succee_rate")
 _LOG_ERROR = re.compile(r"error|fail|exception|timeout|exhaust|fatal", re.I)
-_LOG_VALUE = re.compile(r"\b(?:0x[\da-f]+|[\da-f]{6,})\b|(?:\d{1,3}\.){3}\d{1,3}|\d+(?:\.\d+)?", re.I)
+_LOG_VALUE = re.compile(
+    r"""(\b(?:HTTP(?:/1\.[\dx]|/2)?|status(?:_code)?|code)["']?(?:\s*[:=]\s*|\s+)["']?[45]\d{2}\b(?!\.\d))"""
+    r"|\b(?:0x[\da-f]+|[\da-f]{6,})\b|(?:\d{1,3}\.){3}\d{1,3}|\d+(?:\.\d+)?", re.I,
+)
 _REPLICA = re.compile(r"([A-Za-z]{3,})2?-\d+")
 _TIME_FIELDS = ("timestamp", "startTime", "start_time", "ts", "time")
 
@@ -264,30 +267,40 @@ def _profile(
         if std:
             deviation = (peak - mean) / std
             zscore = deviation if math.isfinite(deviation) else None
-        # max keeps the earliest sample on ties in the chronological series.
-        extreme_ts, extreme = max(ordered, key=lambda sample: abs(sample[1] - mean))
-        strength = (
-            math.log1p(abs(extreme))
-            if std == 0 and mean == 0
-            else abs(extreme - mean) / max(std, abs(mean) * 0.02, 1e-3)
-        )
-        effective = round(strength, 3) if math.isfinite(strength) else None
-        if len(baseline) >= 2:
-            reference = mean
-            threshold = max(3 * std, abs(mean) * 0.01, 1e-6)
-            if len(baseline) >= 4 and baseline[-1] != baseline[0] and (
-                all(b >= a for a, b in pairwise(baseline)) or all(b <= a for a, b in pairwise(baseline))
-            ):
-                reference = baseline[-1]
-                threshold = max(threshold, 2 * abs(reference - baseline[0]))
-            first = next((ts for ts, value in ordered if abs(value - reference) > threshold), None)
-    elif len(ordered) >= 6:
-        # A midnight partition may have no history. Keep this estimate distinct from a baseline onset.
+        reference = mean
+        threshold = max(3 * std, abs(mean) * 0.01, 1e-6)
+        if len(baseline) == 1:
+            threshold = max(abs(mean) * 0.02, 1e-3)
+        elif len(baseline) >= 4 and baseline[-1] != baseline[0] and (
+            all(b >= a for a, b in pairwise(baseline)) or all(b <= a for a, b in pairwise(baseline))
+        ):
+            reference = baseline[-1]
+            threshold = max(threshold, 2 * abs(reference - baseline[0]))
+        first = next((ts for ts, value in ordered if abs(value - reference) > threshold), None)
+
+    center, spread = mean, std
+    samples, floor = ordered, 0.02
+    if len(baseline) <= 1 and first is None and len(ordered) >= 6:
+        # A prefix can identify a change, but is never part of the normal baseline.
         k = max(3, len(ordered) // 5)
         prefix = [value for _, value in ordered[:k]]
-        center = statistics.mean(prefix)
-        threshold = max(3 * statistics.pstdev(prefix), abs(center) * 0.05, 1e-3)
-        changepoint = next((ts for ts, value in ordered[k:] if abs(value - center) > threshold), None)
+        prefix_mean = statistics.mean(prefix)
+        prefix_std = statistics.pstdev(prefix)
+        threshold = max(3 * prefix_std, abs(prefix_mean) * 0.05, 1e-3)
+        tail = ordered[k:]
+        changepoint = next((ts for ts, value in tail if abs(value - prefix_mean) > threshold), None)
+        if not baseline or changepoint is not None:
+            center, spread = prefix_mean, prefix_std
+            samples, floor = tail, 0.05
+    if center is not None and spread is not None and (baseline or changepoint is not None):
+        # max keeps the earliest sample on ties in the chronological series.
+        extreme_ts, extreme = max(samples, key=lambda sample: abs(sample[1] - center))
+        if spread == 0 and center == 0:
+            strength = math.log1p(abs(extreme))
+            effective = round(strength, 3) if baseline else strength
+        else:
+            strength = abs(extreme - center) / max(spread, abs(center) * floor, 1e-3)
+            effective = round(strength, 3) if math.isfinite(strength) else None
     return {
         "component": component[:100],
         "metric": metric[:120],
@@ -302,7 +315,7 @@ def _profile(
         "peak_ts": peak_ts,
         "extreme_ts": extreme_ts,
         "fault_extreme": extreme,
-        "direction": "drop" if mean is not None and abs(minimum - mean) > abs(peak - mean) else "spike",
+        "direction": "drop" if center is not None and abs(minimum - center) > abs(peak - center) else "spike",
         "effective_zscore": effective,
         "in_window_changepoint_ts": changepoint,
     }
@@ -320,17 +333,26 @@ def _component_anomalies(ranking: list[_Row]) -> list[_Row]:
 
     anomalies = []
     for component, entries in groups.items():
-        _, best = max(entries, key=lambda entry: (entry[1]["effective_zscore"] or 0, -entry[0]))
-        cutoff = max(3.0, 0.1 * (best["effective_zscore"] or 0))
+        best_onset, best = max(entries, key=lambda entry: (entry[1]["effective_zscore"] or 0, -entry[0]))
+        strength = best["effective_zscore"] or 0
+        cutoff = max(3.0, 0.1 * strength)
         significant = [
             ts for ts, p in entries
             if p["effective_zscore"] is None or p["effective_zscore"] >= cutoff
         ]
+        onset_cutoff = max(3.0, 0.25 * strength)
+        earlier = (
+            ts for ts, p in entries
+            if ts < best_onset and (p["effective_zscore"] or 0) >= onset_cutoff
+            and (p["component"] == best["component"] or best_onset - ts <= 60)
+        )
         anomalies.append({
             "component": best["component"],
             "canonical_component": component,
             "top_metric": best["metric"],
-            "onset_ts": min(significant or (ts for ts, _ in entries)),
+            "onset_ts": min(earlier, default=best_onset),
+            "dominant_metric_onset_ts": best_onset,
+            "earliest_component_onset_ts": min(significant, default=best_onset),
             "peak_ts": best["extreme_ts"],
             "direction": best["direction"],
             "fault_extreme": best["fault_extreme"],
@@ -347,12 +369,17 @@ def _component_anomalies(ranking: list[_Row]) -> list[_Row]:
 
 
 def _profiles(
-    rows: _TimedRows, target: str, query: str, start: float, *, profiles: bool = True
+    rows: _TimedRows, target: str, query: str, start: float, *, profiles: bool = True,
+    task_start: float | None = None,
 ) -> _Summary | None:
     """Rank only series observed in the fault window, using strictly earlier baselines."""
     normal: defaultdict[tuple[str, str], list[tuple[float, float]]] = defaultdict(list)
     faults: defaultdict[tuple[str, str], list[tuple[float, float]]] = defaultdict(list)
+    if task_start is None:
+        task_start = start
     for timestamp, row in rows:
+        if task_start <= timestamp < start:
+            continue
         component = _component(row)
         if not component or not _matches(target, component):
             continue
@@ -366,7 +393,7 @@ def _profiles(
             if not math.isfinite(value):
                 continue
             key = component, metric
-            samples = normal if timestamp < start else faults
+            samples = normal if timestamp < task_start else faults
             samples[key].append((timestamp, value))
 
     if not faults:
@@ -408,7 +435,7 @@ def _logs(rows: _TimedRows, target: str, query: str) -> _Summary | None:
         message = str(row.get("message") or row.get("value") or row.get("log") or row.get("content") or "")
         if not message or not _matches(target, component) or query not in message.casefold():
             continue
-        template = " ".join(_LOG_VALUE.sub("#", message).split())
+        template = " ".join(_LOG_VALUE.sub(lambda match: match[1] or "#", message).split())
         key = component, template
         if key not in examples:
             examples[key] = {"timestamp": timestamp, "component": component[:100],
@@ -485,10 +512,21 @@ def _record_suspect(
     item["max_total_ms"] = max(item["max_total_ms"], call.duration_ms)
 
 
+def _union_ms(intervals: list[tuple[float, float]]) -> float:
+    """Count just the part of each child interval not covered by earlier children."""
+    covered = 0.0
+    right = -math.inf
+    for start, end in sorted(intervals):
+        if end > right:
+            covered += end - max(start, right)
+            right = end
+    return covered
+
+
 def _traces(rows: _TimedRows, target: str, query: str, end: float, system: str) -> _Summary | None:
     """Resolve parents only within the same trace, even when children appear first."""
     parents: dict[tuple[Hashable | None, Hashable | None], str] = {}
-    child_duration_sum: defaultdict[tuple[Hashable, Hashable], float] = defaultdict(float)
+    child_intervals: defaultdict[tuple[Hashable, Hashable], list[tuple[float, float]]] = defaultdict(list)
     child_has_error: set[tuple[Hashable, Hashable]] = set()
     calls: list[_Span] = []
     for timestamp, row in rows:
@@ -521,7 +559,8 @@ def _traces(rows: _TimedRows, target: str, query: str, end: float, system: str) 
         calls.append(call)
         # Account for all completed children before filtering by target or query.
         if trace and call.parent:
-            child_duration_sum[trace, call.parent] += duration_ms
+            start_ms = call.timestamp * 1000.0
+            child_intervals[trace, call.parent].append((start_ms, start_ms + duration_ms))
             if call.error:
                 child_has_error.add((trace, call.parent))
 
@@ -537,7 +576,8 @@ def _traces(rows: _TimedRows, target: str, query: str, end: float, system: str) 
                 continue
             if downstream_matches and call.downstream:
                 key = call.trace, call.span
-                exclusive = max(0.0, call.duration_ms - child_duration_sum.get(key, 0.0))
+                union_ms = _union_ms(child_intervals[key]) if key in child_intervals else 0.0
+                exclusive = max(0.0, call.duration_ms - union_ms)
                 _record_suspect(suspects, call, upstream, exclusive, call.error and key not in child_has_error)
             yield {
                 "timestamp": call.timestamp,
@@ -576,6 +616,10 @@ def _observation_bound(
 
 class OpenRCAObservationBackend:
     """Query a single dataset with task bounds independent of model input."""
+
+    # Unversioned tool clients consume the original Stage 3 summary schema.
+    # Direct adapter queries and the v3 ablation driver use the full profile.
+    tool_summary_version = 2
 
     def __init__(
         self, root: Path, task: _Row, *, normal_window_s: float = 1800, profiles: bool = True
@@ -631,10 +675,10 @@ class OpenRCAObservationBackend:
 
     def _query(self, source: str, target: str, text: str, start: float, end: float) -> _Summary:
         # Without profiles, never read pre-window samples, even for top-k selection.
-        lower = start - self.normal_window_s if source == "metrics" and self.profiles else start
+        lower = self.start - self.normal_window_s if source == "metrics" and self.profiles else start
         rows = self._visible_rows(source, lower, end)
         if source == "metrics":
-            summary = _profiles(rows, target, text, start, profiles=self.profiles)
+            summary = _profiles(rows, target, text, start, profiles=self.profiles, task_start=self.start)
         elif source == "logs":
             summary = _logs(rows, target, text)
         else:
@@ -677,4 +721,13 @@ class OpenRCAObservationBackend:
         except (ValueError, OverflowError, RecursionError):
             return {"status": "denied", "reason": "invalid_or_out_of_window_query"}
         target = "" if target.strip() in {"*", "all", "any", "unknown", "<svc>", "<hop>", "<consumer>"} else target
-        return await asyncio.to_thread(self._query, source, target, text, start, end)
+        result = await asyncio.to_thread(self._query, source, target, text, start, end)
+        if (source == "metrics" and self.profiles and self.tool_summary_version == 2
+                and getattr(ctx, "observation_backend", None) is self):
+            summary = result.get("structured_summary", {})
+            for item in summary.get("component_anomalies", []):
+                del item["dominant_metric_onset_ts"], item["earliest_component_onset_ts"]
+            for profile in summary.get("ranking", []):
+                if not profile["normal_count"]:
+                    profile["effective_zscore"] = None
+        return result

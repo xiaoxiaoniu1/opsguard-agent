@@ -13,7 +13,7 @@
 | [`v6/`](v6) | `v6` 自研代码 ACI | 单角色 + `ogt.py` | `8 min / 28 calls / 80 turns` | 挂载纯标准库代码 ACI：AST 异构图 `locate`、语法门禁 `edit`、`sys.setprofile` 动态 `trace`、提交前 `check`（`SkillToolset` 安装与全仓 AST 扫描在大仓上引入调用与耗时损耗） | `0.17` / `0.13` |
 | [`v7/`](v7) | `v7` 按需上下文隔离双角色 | 根修复者 + `agent_tool` | `8 min / 28 calls / 80 turns` | 在 `v6` 基础上以修复者为根，仅在首轮定位存在跨文件歧义时按需委派 1 次只读 `code_analyzer`（`skip_summarization: true`；与 `v6` 共享 `ogt.py` 及 28 次总调用池） | 暂缓提交（诊断对照） |
 | [`v8/`](v8) | `v8` 零税精炼单角色 | 单角色零安装原生门禁 | `8 min / 28 calls / 80 turns`（单命令 `120s`） | 移除 `SkillToolset` / `install.py` / `ogt.py` 调用税与 `tests/` 盲区；保留原生 `py_compile` + `_swegemma_baseline` 差异提交门禁、批量 `git grep`/`sed`、第 6–10 次编辑窗口（硬截止第 12 次）及 `timeout 60` 三级测试回退 | `0.18` / `0.12` |
-| [`v9/`](v9) | `v9` 证据门禁与提前收尾 | 零安装单角色，六个原生工具 | `8 min / 28 calls / 80 turns`（单命令 `240s`） | 恢复 `240s` 外层超时，按 `timeout -k 2s` 分级验证（90s / 冷导入 150s / 断言 30s）。`Calls 6-12` 读到源码证据后首次编辑，`budget_warning` 不触发 `get_status` 轮询。验证通过即收尾（Stop-on-Green），新增文件先 `git add -N`，确认基线 diff 非空后仅调用一次终止会话的 `submit_patch` | 待提交评测 |
+| [`v9/`](v9) | `v9` 证据门禁与提前收尾 | 零安装单角色，六个原生工具 | `8 min / 28 calls / 80 turns`（单命令 `240s`） | 恢复 `240s` 外层超时，按 `timeout -k 2s` 分级验证（90s / 冷导入 150s / 断言 30s）。`Calls 6-12` 读到源码证据后首次编辑，`budget_warning` 不触发 `get_status` 轮询。验证通过即收尾（Stop-on-Green），新增文件先 `git add -N`，确认基线 diff 非空后仅调用一次终止会话的 `submit_patch` | `0.17` / **`0.15`** |
 
 ## 本地与服务器评测说明
 
